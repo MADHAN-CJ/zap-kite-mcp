@@ -10,9 +10,12 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+import slashnse
+import zapkite
+
 from .config import Settings
 from .gateway import RunTokens
-from .sandbox import GatewayBridge, Sandbox
+from .sandbox import KITE, NSE, GatewayBridge, Sandbox
 
 _ENV_PASS = ("TZ", "LANG", "LC_ALL")
 _RUN_KEEP_S = 24 * 3600
@@ -58,13 +61,21 @@ class Runner:
         ws.mkdir(parents=True, exist_ok=True)
         return ws
 
-    def _env(self) -> dict[str, str]:
+    def _env(self, kind: str) -> dict[str, str]:
         env = {k: v for k, v in os.environ.items() if k in _ENV_PASS}
+        env.update({"HOME": "/workspace", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"})
+        if kind == "nse":
+            env.update(
+                {
+                    "SLASHNSE_GATEWAY_URL": "http://gateway",
+                    "SLASHNSE_GATEWAY_SOCKET": "/job/gateway.sock",
+                    "SLASHNSE_RUN_TOKEN": "scoped-to-this-job",
+                    "SLASHNSE_CALL_BUDGET": str(self._settings.call_budget),
+                }
+            )
+            return env
         env.update(
             {
-                "HOME": "/workspace",
-                "PYTHONIOENCODING": "utf-8",
-                "PYTHONUNBUFFERED": "1",
                 "ZAPKITE_GATEWAY_URL": "http://gateway",
                 "ZAPKITE_GATEWAY_SOCKET": "/job/gateway.sock",
                 "ZAPKITE_RUN_TOKEN": "scoped-to-this-job",
@@ -79,11 +90,18 @@ class Runner:
                 env[key] = os.environ[key]
         return env
 
-    def run(self, user_id: str, code: str, timeout_s: int | None = None) -> RunResult:
+    def run(
+        self, user_id: str, code: str, timeout_s: int | None = None, kind: str = "kite"
+    ) -> RunResult:
         """Execute `code` in a namespace sandbox with only this user's workspace.
 
-        The run token stays in the host-side bridge and is revoked when the run ends.
+        `kind` picks the gateway and library: "kite" (zapkite, the user's Kite session) or
+        "nse" (slashnse, the NSE data API). The run token stays in the host-side bridge, is
+        scoped to that gateway, and is revoked when the run ends.
         """
+        if kind not in ("kite", "nse"):
+            raise ValueError(f"Unknown run kind {kind!r}")
+        gateway, libraries = (NSE, (slashnse,)) if kind == "nse" else (KITE, (zapkite,))
         s = self._settings
         timeout = max(1, min(int(timeout_s or s.script_timeout_s), s.script_max_timeout_s))
         ws = self.workspace(user_id)
@@ -94,15 +112,17 @@ class Runner:
         _prune(runs)
         script = runs / f"run_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}.py"
         script.write_text(code, encoding="utf-8")
-        token = self._tokens.issue(user_id, ttl_s=timeout + 30)
+        token = self._tokens.issue(user_id, ttl_s=timeout + 30, scope=kind)
         started = time.monotonic()
         timed_out = False
         try:
             with tempfile.TemporaryDirectory(prefix="kite-job-", dir="/tmp") as temp:
                 job = Path(temp)
                 (job / "code.py").write_text(code, encoding="utf-8")
-                with GatewayBridge(job / "gateway.sock", self._gateway_url, token, s.call_budget):
-                    command = self._sandbox.command(ws, job, self._env())
+                with GatewayBridge(
+                    job / "gateway.sock", self._gateway_url, token, s.call_budget, gateway
+                ):
+                    command = self._sandbox.command(ws, job, self._env(kind), libraries)
                     proc = subprocess.Popen(
                         command,
                         env={"PATH": "/usr/bin:/bin"},

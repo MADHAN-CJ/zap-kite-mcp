@@ -39,24 +39,26 @@ UPSTREAM_TIMEOUT_S = 60.0
 
 
 class RunTokens:
-    """Short-lived bearer tokens handed to one script run; each maps to one user."""
+    """Short-lived bearer tokens handed to one script run; each maps to one user and one
+    gateway scope ("kite" or "nse"), so a token minted for one gateway is refused by the other.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._tokens: dict[str, tuple[str, float]] = {}
+        self._tokens: dict[str, tuple[str, float, str]] = {}
 
-    def issue(self, user_id: str, ttl_s: int = RUN_TOKEN_TTL_S) -> str:
+    def issue(self, user_id: str, ttl_s: int = RUN_TOKEN_TTL_S, scope: str = "kite") -> str:
         token = secrets.token_urlsafe(32)
         with self._lock:
             now = time.monotonic()
             self._tokens = {t: v for t, v in self._tokens.items() if v[1] > now}
-            self._tokens[token] = (user_id, now + ttl_s)
+            self._tokens[token] = (user_id, now + ttl_s, scope)
         return token
 
-    def resolve(self, token: str) -> str | None:
+    def resolve(self, token: str, scope: str = "kite") -> str | None:
         with self._lock:
             entry = self._tokens.get(token)
-            if entry is None or entry[1] <= time.monotonic():
+            if entry is None or entry[1] <= time.monotonic() or entry[2] != scope:
                 return None
             return entry[0]
 
