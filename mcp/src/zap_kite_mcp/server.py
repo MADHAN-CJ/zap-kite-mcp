@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import logging
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict
@@ -16,6 +17,7 @@ import httpx
 import uvicorn
 from dotenv import load_dotenv
 from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.provider import ProviderTokenVerifier
 from mcp.server.auth.routes import build_metadata, cors_middleware
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.mcpserver import Context, MCPServer
@@ -45,6 +47,7 @@ from .db import Database
 from .gateway import Gateway, RunTokens
 from .identity import Identity, IdentityError
 from .mail import Mailer
+from .nse_gateway import NseGateway
 from .oauth import ALL_SCOPES, LoginExpired, OAuthProvider
 from .runner import Runner
 from .watchers import BROKER_REASONS, Watchers
@@ -117,6 +120,24 @@ it to label which account is connected; prefer auth_status for anything about th
 
 NOT_SIGNED_IN = "Not signed in. Reconnect the /markets connector in your AI assistant."
 
+NSE_RULES = """Run a Python 3 script in the /markets NSE data sandbox and return what it prints. Use it for Indian market data questions answered from the /markets NSE feed: NSE stocks, NSE indices and NFO futures (no options), 15 minutes delayed, with NSE's official end-of-day closes. No broker account is involved: positions, holdings, funds and orders are NOT available here.
+
+HOW TO USE
+- Write a COMPLETE script that does `import slashnse as n`. It is pre-installed and read-only; data access is already wired in through a local gateway, so never ask for, print or hard-code credentials. Standard library only; pandas/numpy are NOT installed.
+- Do the computation IN the script and print ONLY the compact result. Never print raw candle lists; every printed byte lands in your context.
+- Scripts can create, overwrite, or delete files in the signed-in user's persistent workspace. Arbitrary network destinations are unavailable.
+- A failing script returns its traceback as an error. Fix the code and retry; if it keeps failing, tell the user plainly what could not be done.
+- Every answer is 15 minutes delayed; say so when quoting prices.
+
+slashnse REFERENCE (n.<name>):
+- n.api_get(path, **params) -> dict: raw GET of one data endpoint; returns {delayed, delay_seconds, data_as_of, data, missing?}.
+"""
+
+NSE_AUTH_STATUS_DESCRIPTION = """\
+Who is signed in to /markets. The NSE data tools need no broker login; call this when
+run_python reports a sign-in problem or the user asks which account is connected.\
+"""
+
 
 @dataclass
 class App:
@@ -127,6 +148,7 @@ class App:
     broker: Broker
     tokens: RunTokens
     gateway: Gateway
+    nse_gateway: NseGateway
     runner: Runner
     watchers: Watchers
     provider: OAuthProvider
@@ -141,6 +163,7 @@ def build_app(
     kite_transport: httpx.AsyncBaseTransport | None = None,
     mail_client: httpx.Client | None = None,
     cimd_transport: httpx.AsyncBaseTransport | None = None,
+    slash_api_transport: httpx.AsyncBaseTransport | None = None,
 ) -> App:
     db = Database(settings.database_url)
     db.migrate()
@@ -157,11 +180,24 @@ def build_app(
             watchers_ref[0].pause_for_broker(user_id, BROKER_REASONS["token_expired"])
 
     gateway = Gateway(settings, broker, tokens, on_token_expired, transport=kite_transport)
+    nse_gateway = NseGateway(settings, tokens, transport=slash_api_transport)
     watchers = Watchers(settings, db, broker, runner, mailer, identity)
     watchers_ref.append(watchers)
     cimd_http = httpx.AsyncClient(transport=cimd_transport) if cimd_transport else None
     provider = OAuthProvider(settings, db, cimd_http)
-    return App(settings, db, mailer, identity, broker, tokens, gateway, runner, watchers, provider)
+    return App(
+        settings,
+        db,
+        mailer,
+        identity,
+        broker,
+        tokens,
+        gateway,
+        nse_gateway,
+        runner,
+        watchers,
+        provider,
+    )
 
 
 def broker_message(reason: str, app_url: str) -> str:
@@ -519,6 +555,10 @@ def build_server(app: App) -> KiteServer:
     async def kite_gateway(request: Request) -> Response:
         return await app.gateway.handle(request)
 
+    @server.custom_route("/nse-data/{path:path}", methods=["GET"])
+    async def nse_data_gateway(request: Request) -> Response:
+        return await app.nse_gateway.handle(request)
+
     @server.custom_route("/internal/sweep", methods=["POST"])
     async def internal_sweep(request: Request) -> JSONResponse:
         import hmac
@@ -577,10 +617,127 @@ class _IssOnRedirect:
         await self._app(scope, receive, send_with_iss)
 
 
-def build_asgi(server: KiteServer, s: Settings) -> Starlette:
+class NseAuthStatus(TypedDict):
+    signedIn: bool
+    email: str | None
+    appUrl: str | None
+    message: str | None
+
+
+def build_nse_server(app: App) -> MCPServer[Any]:
+    """The /nse MCP server: same accounts and sandbox, but its run_python runs scripts against
+    slashnse (the NSE data API) and needs no broker session. It is a resource server only;
+    tokens come from the main server's OAuth endpoints."""
+    s = app.settings
+    server: MCPServer[Any] = MCPServer(
+        "slash-markets-nse",
+        instructions=(
+            "/markets NSE data sandbox: answer Indian market data questions (NSE stocks, "
+            "indices, futures; 15 min delayed) by writing Python against `slashnse` and running "
+            "it with run_python. Print only compact results."
+        ),
+        token_verifier=ProviderTokenVerifier(app.provider),
+        auth=AuthSettings(
+            issuer_url=s.public_url,  # type: ignore[arg-type]
+            resource_server_url=s.nse_mcp_url,  # type: ignore[arg-type]
+            required_scopes=[SCOPE],
+            validate_token_resource=False,
+        ),
+    )
+    run_gate = anyio.Semaphore(s.max_concurrent_runs)
+
+    def subject() -> str | None:
+        access = get_access_token()
+        return access.subject if access and access.subject else None
+
+    @server.tool(
+        name="run_python",
+        title="Run Python against NSE market data",
+        description=NSE_RULES,
+        annotations=ToolAnnotations(
+            title="Run Python against NSE market data",
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=False,
+            open_world_hint=False,
+        ),
+        meta=OAUTH_SCHEME,
+        structured_output=False,
+    )
+    async def run_python(code: str, ctx: Context[Any, Any], timeout_seconds: int = 0) -> str:
+        """code: the complete Python script. timeout_seconds: wall-clock limit (default 60, max 180; hosts with a shorter tool timeout, such as ChatGPT, are capped at about 50 s, so keep scripts cheap)."""
+        user_id = subject()
+        if user_id is None:
+            return NOT_SIGNED_IN
+        if not code.strip():
+            raise ToolError("Empty script. Pass the complete Python source in `code`.")
+        timeout = timeout_seconds or s.script_timeout_s
+        if _is_openai_host(ctx):
+            timeout = min(timeout, s.script_timeout_openai_s)
+        async with run_gate:
+            result = await anyio.to_thread.run_sync(
+                lambda: app.runner.run(user_id, code, timeout, kind="nse")
+            )
+        text = result.text()
+        if result.exit_code != 0:
+            raise ToolError(text)
+        return text
+
+    @server.tool(
+        name="auth_status",
+        title="/markets sign-in status",
+        description=NSE_AUTH_STATUS_DESCRIPTION,
+        annotations=ToolAnnotations(
+            title="/markets sign-in status",
+            read_only_hint=True,
+            destructive_hint=False,
+            open_world_hint=False,
+        ),
+        meta=OAUTH_SCHEME,
+    )
+    async def auth_status() -> NseAuthStatus:
+        user_id = subject()
+        if user_id is None:
+            return NseAuthStatus(
+                signedIn=False, email=None, appUrl=s.app_url, message=NOT_SIGNED_IN
+            )
+        email = await anyio.to_thread.run_sync(app.identity.email_of, user_id)
+        return NseAuthStatus(signedIn=True, email=email, appUrl=s.app_url, message=None)
+
+    return server
+
+
+def _mount_nse(asgi: Starlette, nse_server: MCPServer[Any], s: Settings) -> None:
+    """Serve the /nse MCP endpoint and its protected-resource metadata from the main app.
+
+    The main app's authentication middleware already verifies bearer tokens with the same
+    provider, so only the routes and the session manager's lifespan are carried over.
+    """
+    nse_asgi = nse_server.streamable_http_app(
+        streamable_http_path="/nse",
+        stateless_http=True,
+        json_response=True,
+        max_request_body_size=512 * 1024,
+        transport_security=transport_security(s),
+        host=s.host,
+    )
+    asgi.router.routes.extend(nse_asgi.router.routes)
+    main_lifespan = asgi.router.lifespan_context
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: Starlette) -> AsyncIterator[Any]:
+        async with main_lifespan(app) as state, nse_server.session_manager.run():
+            yield state
+
+    asgi.router.lifespan_context = lifespan
+
+
+def build_asgi(
+    server: KiteServer, s: Settings, nse_server: MCPServer[Any] | None = None
+) -> Starlette:
     """The Starlette app: the SDK's streamable HTTP + OAuth routes, with the authorization
     server metadata extended for ChatGPT (CIMD, public clients, `iss`, UserInfo) and `iss`
-    added to authorization error redirects."""
+    added to authorization error redirects. With `nse_server`, the /nse MCP endpoint too."""
     asgi = server.streamable_http_app(
         streamable_http_path="/",
         stateless_http=True,
@@ -622,23 +779,28 @@ def build_asgi(server: KiteServer, s: Settings) -> Starlette:
             route.app = cors_middleware(serve_metadata, ["GET", "OPTIONS"])
         elif route.path == "/authorize":
             route.app = _IssOnRedirect(route.app, s.public_url, f"{s.public_url}/login")
+    if nse_server is not None:
+        _mount_nse(asgi, nse_server, s)
     return asgi
 
 
 def serve(app: App) -> None:
     server = build_server(app)
     s = app.settings
+    nse_server = build_nse_server(app) if s.nse_enabled else None
     sweeper = Sweeper(app.watchers, s.sweep_interval_s)
     sweeper.start()
     log.info("zap-kite-mcp on http://%s:%s/  public %s", s.host, s.port, s.mcp_url)
+    if nse_server is not None:
+        log.info("NSE data MCP at %s -> %s", s.nse_mcp_url, s.slash_api_url)
     try:
-        _run_http(server, s)
+        _run_http(server, s, nse_server)
     finally:
         sweeper.stop()
 
 
-def _run_http(server: KiteServer, s: Settings) -> None:
-    uvicorn.run(build_asgi(server, s), host=s.host, port=s.port, log_level="info")
+def _run_http(server: KiteServer, s: Settings, nse_server: MCPServer[Any] | None = None) -> None:
+    uvicorn.run(build_asgi(server, s, nse_server), host=s.host, port=s.port, log_level="info")
 
 
 def _env_file(explicit: str | None) -> str:

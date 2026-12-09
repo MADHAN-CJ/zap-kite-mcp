@@ -6,9 +6,11 @@ import shutil
 import socketserver
 import sys
 import threading
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from types import TracebackType
+from types import ModuleType, TracebackType
 from urllib.parse import unquote, urlsplit
 
 import httpx
@@ -16,7 +18,24 @@ import httpx
 import zapkite
 from zapkite.http import _timeout_for
 
+from . import nse_gateway
 from .gateway import _allowed
+
+
+@dataclass(frozen=True)
+class GatewayKind:
+    """Which gateway a run's socket forwards to: its path prefix, allow-list and timeouts."""
+
+    prefix: str
+    label: str
+    allowed: Callable[[str], bool]
+    timeout_s: Callable[[str], float]
+
+
+KITE = GatewayKind("/kite/", "Kite", _allowed, lambda path: _timeout_for(path, 15))
+NSE = GatewayKind(
+    nse_gateway.PREFIX, "NSE data", nse_gateway.allowed, lambda _: nse_gateway.UPSTREAM_TIMEOUT_S
+)
 
 
 class SandboxUnavailable(RuntimeError):
@@ -57,7 +76,13 @@ class Sandbox:
             )
         return binary
 
-    def command(self, workspace: Path, job: Path, env: dict[str, str]) -> list[str]:
+    def command(
+        self,
+        workspace: Path,
+        job: Path,
+        env: dict[str, str],
+        libraries: Sequence[ModuleType] = (zapkite,),
+    ) -> list[str]:
         binary = self.check_available()
         # Mount only interpreter trees and the public data library, never the repository,
         # service HOME, environment file, state root, or another customer's directory.
@@ -83,11 +108,10 @@ class Sandbox:
         for directory in ("/lib", "/lib64", "/usr/lib"):
             if Path(directory).exists():
                 command += ["--ro-bind", directory, directory]
-        library = Path(zapkite.__file__).resolve().parent
+        for module in libraries:
+            package = Path(str(module.__file__)).resolve().parent
+            command += ["--ro-bind", str(package), f"/library/{package.name}"]
         command += [
-            "--ro-bind",
-            str(library),
-            "/library/zapkite",
             "--proc",
             "/proc",
             "--dev",
@@ -118,18 +142,18 @@ class Sandbox:
         return [*command, "--", sys.executable, "-I", "-u", "-c", bootstrap]
 
 
-def allowed_gateway_target(target: str) -> bool:
+def allowed_gateway_target(target: str, kind: GatewayKind = KITE) -> bool:
     parsed = urlsplit(target)
     path = unquote(parsed.path)
     return (
         not parsed.scheme
         and not parsed.netloc
         and not parsed.fragment
-        and path.startswith("/kite/")
+        and path.startswith(kind.prefix)
         and "\\" not in path
         and "%" not in path
         and all(part not in (".", "..", "") for part in path[1:].split("/"))
-        and _allowed(path.removeprefix("/kite/"))
+        and kind.allowed(path.removeprefix(kind.prefix))
     )
 
 
@@ -145,8 +169,11 @@ class GatewayBridge:
     public OAuth endpoints, the database, or other jobs' gateway sockets.
     """
 
-    def __init__(self, path: Path, gateway_url: str, token: str, budget: int) -> None:
+    def __init__(
+        self, path: Path, gateway_url: str, token: str, budget: int, kind: GatewayKind = KITE
+    ) -> None:
         self.path = path
+        self.kind = kind
         self.gateway_url = gateway_url.rstrip("/")
         self.token = token
         self.remaining = budget
@@ -163,8 +190,8 @@ class GatewayBridge:
                 pass
 
             def do_GET(self) -> None:
-                if not allowed_gateway_target(self.path):
-                    self.send_error(403, "Only Kite read endpoints are allowed")
+                if not allowed_gateway_target(self.path, bridge.kind):
+                    self.send_error(403, f"Only {bridge.kind.label} read endpoints are allowed")
                     return
                 with bridge.lock:
                     if bridge.remaining <= 0:
@@ -175,11 +202,13 @@ class GatewayBridge:
                     response = bridge.client.get(
                         bridge.gateway_url + self.path,
                         headers={"Authorization": f"Bearer {bridge.token}"},
-                        timeout=_timeout_for(urlsplit(self.path).path.removeprefix("/kite/"), 15)
+                        timeout=bridge.kind.timeout_s(
+                            urlsplit(self.path).path.removeprefix(bridge.kind.prefix)
+                        )
                         + 5,
                     )
                 except httpx.HTTPError:
-                    self.send_error(502, "Kite gateway unavailable")
+                    self.send_error(502, f"{bridge.kind.label} gateway unavailable")
                     return
                 self.send_response(response.status_code)
                 self.send_header(

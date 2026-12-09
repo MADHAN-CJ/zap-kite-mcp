@@ -69,14 +69,26 @@ class Settings:
     trusted_client_id: str
     trusted_client_secret: str
     assertion_secret: str
+    # slash-api (NSE delayed data). Both set = the /nse MCP server and its data gateway are
+    # mounted; empty = disabled.
+    slash_api_url: str
+    slash_api_jwt_secret: str
 
     @property
     def identity_assertion_enabled(self) -> bool:
         return bool(self.trusted_client_id and self.trusted_client_secret and self.assertion_secret)
 
     @property
+    def nse_enabled(self) -> bool:
+        return bool(self.slash_api_url and self.slash_api_jwt_secret)
+
+    @property
     def mcp_url(self) -> str:
         return f"{self.public_url}/"
+
+    @property
+    def nse_mcp_url(self) -> str:
+        return f"{self.public_url}/nse"
 
     @property
     def workspace_dir(self) -> Path:
@@ -107,6 +119,11 @@ def load_settings() -> Settings:
         )
     if trusted[2] and len(trusted[2]) < 32:
         raise SystemExit("ZAP_KITE_MCP_ASSERTION_SECRET must be at least 32 characters.")
+    slash_api = (_env("SLASH_API_URL").rstrip("/"), _env("SLASH_API_JWT_SECRET"))
+    if any(slash_api) and not all(slash_api):
+        raise ConfigError("Set both SLASH_API_URL and SLASH_API_JWT_SECRET, or neither.")
+    if slash_api[1] and len(slash_api[1]) < MIN_SECRET_LEN:
+        raise ConfigError(f"SLASH_API_JWT_SECRET must be at least {MIN_SECRET_LEN} characters")
     return Settings(
         database_url=database_url,
         public_url=(_env("ZAP_KITE_MCP_PUBLIC_URL") or DEFAULT_PUBLIC_URL).rstrip("/"),
@@ -139,4 +156,6 @@ def load_settings() -> Settings:
         trusted_client_id=trusted[0],
         trusted_client_secret=trusted[1],
         assertion_secret=trusted[2],
+        slash_api_url=slash_api[0],
+        slash_api_jwt_secret=slash_api[1],
     )

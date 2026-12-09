@@ -85,11 +85,34 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+NSE_SECRET = "nse-jwt-secret-for-tests-0123456789abcdef"
+
+
+class FakeSlashApi:
+    """Stands in for slash-api: records forwarded requests, answers one canned envelope."""
+
+    def __init__(self) -> None:
+        self.calls: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.calls.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "delayed": True,
+                "delay_seconds": 900,
+                "data_as_of": "2026-12-09T15:44:00+05:30",
+                "data": {"phase": "closed", "path": request.url.path},
+            },
+        )
+
+
 class Harness:
     def __init__(self, tmp: Path) -> None:
         self.port = _free_port()
         self.base = f"http://127.0.0.1:{self.port}"
         self.fake = FakeKite()
+        self.slash_api = FakeSlashApi()
         env = {
             "DATABASE_URL": TEST_DB,
             "ZAP_KITE_MCP_PUBLIC_URL": self.base,
@@ -113,6 +136,8 @@ class Harness:
             "RESEND_API_KEY": "",
             "SCRIPT_TIMEOUT_OPENAI_SECONDS": "1",
             "OPENAI_APPS_CHALLENGE_TOKEN": CHALLENGE_TOKEN,
+            "SLASH_API_URL": "https://slash-api.test",
+            "SLASH_API_JWT_SECRET": NSE_SECRET,
         }
         self._old = {k: os.environ.get(k) for k in env}
         os.environ.update(env)
@@ -121,9 +146,10 @@ class Harness:
             self.settings,
             kite_transport=self.fake.transport(),
             cimd_transport=httpx.MockTransport(_cimd_documents),
+            slash_api_transport=httpx.MockTransport(self.slash_api),
         )
         mcp = srv.build_server(self.app)
-        asgi = srv.build_asgi(mcp, self.settings)
+        asgi = srv.build_asgi(mcp, self.settings, srv.build_nse_server(self.app))
         for name in ("mcp", "uvicorn", "zap_kite_mcp"):
             logging.getLogger(name).setLevel(logging.WARNING)
         self._server = uvicorn.Server(
@@ -145,6 +171,7 @@ class Harness:
         self.app.db.execute("TRUNCATE " + ", ".join(TABLES) + " CASCADE")
         self.app.mailer.sent.clear()
         self.fake.calls.clear()
+        self.slash_api.calls.clear()
         self.fake.token_valid = True
         self.fake.data_plan = True
 
@@ -239,8 +266,8 @@ def oauth_tokens(h: Harness, email: str = DEV_EMAIL) -> dict[str, Any]:
 
 
 class Mcp:
-    def __init__(self, base: str, token: str) -> None:
-        self.url = f"{base}/"
+    def __init__(self, base: str, token: str, path: str = "/") -> None:
+        self.url = f"{base}{path}"
         self.h = httpx.Client(timeout=120)
         self.token = token
         self.n = 0
@@ -929,3 +956,78 @@ def test_dcr_clients_cannot_use_the_jwt_bearer_grant(h: Harness) -> None:
         "invalid_client",
         "unsupported_grant_type",
     ), r.text
+
+
+# ---------------------------------------------------------------- NSE data server (/nse)
+
+
+def test_nse_server_is_a_protected_resource(h: Harness) -> None:
+    meta = httpx.get(f"{h.base}/.well-known/oauth-protected-resource/nse").json()
+    assert meta["resource"] == f"{h.base}/nse"
+    assert [a.rstrip("/") for a in meta["authorization_servers"]] == [h.base]
+    r = httpx.post(f"{h.base}/nse", json={})
+    assert r.status_code == 401
+    assert "oauth-protected-resource/nse" in r.headers["www-authenticate"]
+
+
+def test_one_login_serves_both_servers_with_their_own_tools(h: Harness) -> None:
+    token = oauth_login(h)
+    kite, nse = Mcp(h.base, token), Mcp(h.base, token, "/nse")
+    assert "create_watcher" in kite.tools()
+    assert nse.tools() == ["run_python", "auth_status"]
+    spec = next(t for t in nse.tool_specs() if t["name"] == "run_python")
+    assert "import slashnse as n" in spec["description"]
+    assert "zapkite" not in spec["description"]
+    status = json.loads(nse.tool("auth_status")[0])
+    assert status == {
+        "signedIn": True,
+        "email": DEV_EMAIL,
+        "appUrl": "https://web.example",
+        "message": None,
+    }
+    # No Zerodha connection: the NSE tool never answers with the broker message.
+    text, _ = nse.tool("run_python", code="print(1)")
+    assert "not connected" not in text and "Zerodha" not in text
+
+
+def test_nse_data_gateway_signs_for_the_run_user(h: Harness) -> None:
+    import jwt
+
+    user_id = user_id_of(h)
+    kite_token = h.app.tokens.issue(user_id)
+    r = httpx.get(
+        f"{h.base}/nse-data/market/status", headers={"Authorization": f"Bearer {kite_token}"}
+    )
+    assert r.status_code == 401 and h.slash_api.calls == []
+    nse_token = h.app.tokens.issue(user_id, scope="nse")
+    r = httpx.get(
+        f"{h.base}/nse-data/market/status", headers={"Authorization": f"Bearer {nse_token}"}
+    )
+    assert r.status_code == 200 and r.json()["data"]["path"] == "/v1/market/status"
+    bearer = h.slash_api.calls[0].headers["authorization"].removeprefix("Bearer ")
+    claims = jwt.decode(bearer, NSE_SECRET, algorithms=["HS256"], audience="slash-api")
+    assert claims["sub"] == user_id
+    r = httpx.get(f"{h.base}/kite/user/profile", headers={"Authorization": f"Bearer {nse_token}"})
+    assert r.status_code == 401
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Script execution requires Linux sandbox")
+def test_nse_run_python_reaches_slash_api_without_kite(h: Harness) -> None:
+    nse = Mcp(h.base, oauth_login(h), "/nse")
+    code = (
+        "import json, os, slashnse as n\n"
+        "body = n.api_get('market/status')\n"
+        "try:\n"
+        "    import zapkite\n"
+        "    has_zapkite = True\n"
+        "except ImportError:\n"
+        "    has_zapkite = False\n"
+        "print(json.dumps({'phase': body['data']['phase'], 'zapkite': has_zapkite,"
+        " 'env': sorted(k for k in os.environ if k.startswith(('KITE', 'ZAPKITE')))}))"
+    )
+    text, is_error = nse.tool("run_python", code=code)
+    assert not is_error, text
+    out = json.loads(text.split("--- stdout ---\n")[1].strip())
+    assert out == {"phase": "closed", "zapkite": False, "env": []}
+    assert [c.url.path for c in h.slash_api.calls] == ["/v1/market/status"]
+    assert h.fake.calls == []
