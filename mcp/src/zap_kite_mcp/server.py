@@ -38,6 +38,7 @@ from starlette.responses import (
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from slashnse.schema import reference as nse_reference
 from zapkite.schema import reference
 
 from . import pages
@@ -120,17 +121,20 @@ it to label which account is connected; prefer auth_status for anything about th
 
 NOT_SIGNED_IN = "Not signed in. Reconnect the /markets connector in your AI assistant."
 
-NSE_RULES = """Run a Python 3 script in the /markets NSE data sandbox and return what it prints. Use it for Indian market data questions answered from the /markets NSE feed: NSE stocks, NSE indices and NFO futures (no options), 15 minutes delayed, with NSE's official end-of-day closes. No broker account is involved: positions, holdings, funds and orders are NOT available here.
+NSE_RULES = """Run a Python 3 script in the /markets NSE data sandbox and return what it prints. Use it for ANY Indian market data question this server covers: NSE stocks (all series), NSE indices (NIFTY 50, NIFTY BANK, FINNIFTY, sectoral...) and NFO index/stock FUTURES: latest prices, today's OHLC and change vs NSE's official previous close, intraday candles (1-60 min), daily candles with NSE's official closes and futures settlement prices, continuous front-month futures, instrument lookup, market status and holidays. Data is 15 MINUTES DELAYED. There is NO broker account here (no positions, holdings, funds, orders) and NO options, depth, BSE or MCX.
 
 HOW TO USE
-- Write a COMPLETE script that does `import slashnse as n`. It is pre-installed and read-only; data access is already wired in through a local gateway, so never ask for, print or hard-code credentials. Standard library only; pandas/numpy are NOT installed.
-- Do the computation IN the script and print ONLY the compact result. Never print raw candle lists; every printed byte lands in your context.
-- Scripts can create, overwrite, or delete files in the signed-in user's persistent workspace. Arbitrary network destinations are unavailable.
-- A failing script returns its traceback as an error. Fix the code and retry; if it keeps failing, tell the user plainly what could not be done.
-- Every answer is 15 minutes delayed; say so when quoting prices.
+- Write a COMPLETE script that does `import slashnse as n`. It is pre-installed and read-only; data access is wired in through a local gateway, so never ask for, print or hard-code credentials. Standard library only (json, statistics, math, datetime, csv, sqlite3, collections); pandas/numpy are NOT installed.
+- Do the computation IN the script and print ONLY the compact result (a small dict via json.dumps, or a few lines). NEVER print raw candle lists; every printed byte lands in your context. Aggregate, filter, round.
+- Scripts can create, overwrite, or delete files in the signed-in user's persistent workspace. Files persist between calls. Arbitrary network destinations are unavailable.
+- One question may need several scripts; call this tool once per script and compose the answer yourself. A failing script returns its traceback as an error: fix the code and retry; if it keeps failing, tell the user plainly what could not be done.
+- Each script has a budget of about 40 data requests (CallBudgetExceeded): pass many instruments to ONE n.ltp([...]) / n.ohlc([...]) call (200 per request) instead of looping.
+- REFS: "NSE:RELIANCE", "RELIANCE", "NIFTY" / "BANKNIFTY" / "FINNIFTY" / "MIDCPNIFTY" / "NIFTYNXT50" (index aliases), "NSE_IDX:NIFTY 50", a futures trade symbol "NIFTY29DEC26FUT", an ISIN. Unknown refs raise InstrumentNotFound (single calls) or are listed in n.meta()["missing"] (batch calls); try n.search_instruments(q). Futures: n.futures_list("NIFTY")[0] is the front month; n.continuous_futures("NIFTY") for history across expiries.
+- ACCURACY: daily rows carry source "official" (NSE's end-of-day file) or "computed" (from the minute feed, normally today, partial=True until the day's last bar). NSE's official close is NOT the last trade (closing auction / VWAP rules), so quote official closes from daily rows or ohlc()["official_close"]; ohlc() change/change_pct are against NSE's official previous close. Candle times are IST bar OPEN times.
+- Hours: NSE cash and indices 09:15-15:30 IST (closing auction to 15:40, post-close to 16:00), NFO futures 09:15-15:45, Mon-Fri except holidays; check n.market_status(). Money is ₹. Always tell the user prices are 15 minutes delayed and give n.meta()["data_as_of"] when timing matters.
+- Nothing here can place orders.
 
-slashnse REFERENCE (n.<name>):
-- n.api_get(path, **params) -> dict: raw GET of one data endpoint; returns {delayed, delay_seconds, data_as_of, data, missing?}.
+slashnse REFERENCE (exact signatures; n.<name>):
 """
 
 NSE_AUTH_STATUS_DESCRIPTION = """\
@@ -653,7 +657,7 @@ def build_nse_server(app: App) -> MCPServer[Any]:
     @server.tool(
         name="run_python",
         title="Run Python against NSE market data",
-        description=NSE_RULES,
+        description=NSE_RULES + nse_reference(brief=True),
         annotations=ToolAnnotations(
             title="Run Python against NSE market data",
             read_only_hint=False,

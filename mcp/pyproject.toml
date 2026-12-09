@@ -51,6 +51,8 @@ ignore = ["N818", "RUF022"]
 "src/zap_kite_mcp/server.py" = ["E501", "RUF001"]
 "src/zap_kite_mcp/emails.py" = ["E501"]
 "tests/test_server.py" = ["E501"]
+"src/slashnse/api.py" = ["E501"]
+"tests/test_slashnse_api.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.12"

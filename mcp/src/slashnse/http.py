@@ -23,6 +23,7 @@ class Session:
             )
         self.cfg = cfg
         self.calls = 0
+        self.last_meta: dict[str, Any] = {}
         self._lock = threading.Lock()
         self._headers = {"Authorization": f"Bearer {cfg.run_token}"}
         self._client = client or httpx.Client(
@@ -61,6 +62,7 @@ class Session:
             raise classify(r.status_code, payload, f"HTTP {r.status_code} on {path}")
         if not isinstance(payload, dict):
             raise ApiError(f"Unexpected response from {path}", r.status_code)
+        self.last_meta = {k: v for k, v in payload.items() if k != "data"}
         return payload
 
 
