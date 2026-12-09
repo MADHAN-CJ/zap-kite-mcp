@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import re
 import secrets
+from datetime import datetime, timedelta, timezone
 
 from .config import Settings
 from .crypto import otp_hash
 from .db import Database
-from .emails import login_code
+from .emails import device_label, login_code
 from .mail import Mailer
-from .pages import LOGOMARK_PATHS
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 OTP_TTL_S = 600
@@ -29,7 +29,7 @@ class Identity:
         s = self._settings
         return bool(s.dev_login_email and s.dev_login_code) and email == s.dev_login_email
 
-    def request_otp(self, raw_email: str) -> None:
+    def request_otp(self, raw_email: str, user_agent: str = "") -> None:
         email = raw_email.strip().lower()
         if not EMAIL_RE.match(email):
             raise IdentityError("Enter a valid email address.")
@@ -48,7 +48,12 @@ class Identity:
             "VALUES (%s, %s, now() + make_interval(secs => %s))",
             (email, otp_hash(self._settings.session_secret, code, email), OTP_TTL_S),
         )
-        ok = self._mailer.send(email, login_code(code, LOGOMARK_PATHS))
+        returning = self._db.one("SELECT id FROM users WHERE email = %s", (email,)) is not None
+        at = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%H:%M") + " IST"
+        mail = login_code(
+            code, email=email, returning=returning, at=at, device=device_label(user_agent)
+        )
+        ok = self._mailer.send(email, mail)
         if not ok:
             raise IdentityError("Could not send the login code. Try again in a moment.")
 

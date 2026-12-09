@@ -521,7 +521,9 @@ def build_server(app: App) -> KiteServer:
             return expired_page()
         hidden = pages.hidden("txn", txn_id)
         try:
-            await anyio.to_thread.run_sync(app.identity.request_otp, email)
+            await anyio.to_thread.run_sync(
+                app.identity.request_otp, email, request.headers.get("user-agent", "")
+            )
         except IdentityError as e:
             body = pages.email_form(
                 f"{s.public_url}/login/email",

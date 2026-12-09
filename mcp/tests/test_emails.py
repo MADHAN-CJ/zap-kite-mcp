@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import html
 
-from zap_kite_mcp.emails import login_code, session_paused, watcher_alert
+from zap_kite_mcp.emails import device_label, login_code, session_paused, watcher_alert
 from zap_kite_mcp.pages import LOGOMARK_PATHS
 
 BRAND = ("#20251b", "#62675f", "#e4e7dc", "Libre Baskerville", "/markets")
@@ -16,11 +16,20 @@ def _assert_branded(html: str) -> None:
 
 
 def test_login_code_email() -> None:
-    m = login_code("482913", LOGOMARK_PATHS)
-    assert m.subject == "482913 is your /markets login code"
-    _assert_branded(m.html)
-    assert "482913" in m.html and "10 minutes" in m.html and "#f7f6f2" in m.html
+    # Must match app.slash.markets' "otp" email (templates.json) — dark layout, same copy.
+    m = login_code("482913", email="a@b.c", returning=True, at="18:42 IST", device="Chrome on Mac")
+    assert m.subject == "482913 is your /markets code"
+    assert "#0F1114" in m.html and '<span style="color:#3D6BFF;">/</span>markets' in m.html
+    assert "Sign-in code" in m.html and "sign in" in m.html and "482913" in m.html
+    assert "Asked for at 18:42 IST · Chrome on Mac" in m.html
+    assert "Sent to a@b.c because someone entered it on /markets." in m.html
+    assert "Zap" not in m.html and "Slash Markets" not in m.html
     assert "482913" in m.text and "10 minutes" in m.text and "<" not in m.text
+    new = login_code("111222", email="n@b.c", returning=False, at="09:00 IST", device="Safari on iPhone")
+    assert "Sign-up code" in new.html and "finish signing up" in new.html and "short tour" in new.html
+    assert device_label("Mozilla/5.0 (Macintosh) Chrome/1 Safari/1") == "Chrome on Mac"
+    assert device_label("Mozilla/5.0 (iPhone) Safari/1") == "Safari on iPhone"
+    assert device_label("curl/8") == "Browser"
 
 
 def test_watcher_alert_email() -> None:

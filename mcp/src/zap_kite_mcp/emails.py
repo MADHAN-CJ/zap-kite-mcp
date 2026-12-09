@@ -72,30 +72,114 @@ def _muted(text: str) -> str:
     return f'<p style="margin:0 0 16px;color:{MUTED}">{text}</p>'
 
 
-def login_code(code: str, logomark_paths: str = "") -> Email:
-    code_html = (
-        f'<div style="margin:8px 0 24px;padding:20px 24px;border-radius:14px;background:{SURFACE};'
-        f"font-family:{MONO};font-size:34px;letter-spacing:.32em;color:{INK};text-align:center"
-        f'">{html.escape(code)}</div>'
+# --- login code: byte-for-byte the layout + "otp" message of app.slash.markets
+# (slash-kite-eve-agent/lib/server/notifications/templates.json). Keep the two in sync.
+_APP_FONT = "'Timeless Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif"
+_APP_MONO = "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"
+_APP_SERIF = "'Source Serif 4',Georgia,'Times New Roman',serif"
+
+
+def device_label(agent: str) -> str:
+    """Same wording as the app: 'Chrome on Mac', 'Safari on iPhone', … or just the browser."""
+    a = agent or ""
+    browser = (
+        "Edge" if "Edg/" in a else "Firefox" if "Firefox/" in a else "Chrome" if "Chrome/" in a
+        else "Safari" if "Safari/" in a else "Browser"
     )
-    body = (
-        _p("Enter this code to sign in. It expires in 10 minutes.")
-        + code_html
-        + _muted(
-            "If you didn't request it, ignore this email. Nobody can use the code without your inbox."
-        )
+    device = (
+        "iPhone" if "iPhone" in a else "iPad" if "iPad" in a else "Android" if "Android" in a
+        else "Mac" if "Macintosh" in a else "Windows" if "Windows" in a else "Linux" if "Linux" in a else ""
+    )
+    return f"{browser} on {device}" if device else browser
+
+
+def _app_layout(subject: str, preheader: str, body: str, footer: str) -> str:
+    e = html.escape
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="supported-color-schemes" content="dark">
+<title>{e(subject)}</title>
+<style>
+body{{margin:0;padding:0;background:#0F1114}}
+a{{color:#8CB8FF}}
+@media (max-width:620px){{
+  .px{{padding-left:20px!important;padding-right:20px!important}}
+  .big{{font-size:34px!important}}
+}}
+</style>
+</head>
+<body style="margin:0;padding:0;background:#0F1114;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">{e(preheader)}&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#0F1114;">
+<tr><td align="center" style="padding:28px 10px 40px;">
+  <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;">
+    <tr><td class="px" style="padding:0 32px 16px;font-family:{_APP_FONT};font-size:16px;font-weight:600;letter-spacing:-0.01em;color:#F5F7FA;"><span style="color:#3D6BFF;">/</span>markets</td></tr>
+    <tr><td style="background:#16191E;border:1px solid #262A31;border-radius:12px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+        <tr><td class="px" style="padding:32px 32px 30px;font-family:{_APP_FONT};font-size:15px;line-height:1.55;color:#A9B1BD;">
+{body}
+        </td></tr>
+      </table>
+    </td></tr>
+    <tr><td class="px" style="padding:20px 32px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:12px;line-height:1.6;color:#7D8591;">
+      {e(footer)}
+    </td></tr>
+  </table>
+</td></tr>
+</table>
+</body>
+</html>"""
+
+
+def login_code(
+    code: str,
+    logomark_paths: str = "",
+    *,
+    email: str = "",
+    returning: bool = True,
+    at: str = "",
+    device: str = "Browser",
+) -> Email:
+    """The /markets login-code email, identical to the one app.slash.markets sends."""
+    del logomark_paths  # the app layout uses the text wordmark, not the SVG logomark
+    e = html.escape
+    eyebrow = "Sign-in code" if returning else "Sign-up code"
+    lead = f"Enter this code on /markets to {'sign in' if returning else 'finish signing up'}."
+    tail = (
+        "It signs you in to the account you already have."
+        if returning
+        else "Once you\u2019re in, a short tour shows you around."
     )
     footer = (
-        "/markets never places, changes or cancels an order for you. You trade on Zerodha's Kite."
+        f"Sent to {email} because someone entered it on /markets. "
+        "We never ask for this code by phone or chat."
     )
+    preheader = "It works for 10 minutes. If you didn\u2019t ask for it, ignore this email."
+    body = (
+        f'<p style="margin:0 0 10px;font-family:{_APP_MONO};font-size:11px;letter-spacing:0.12em;'
+        f'text-transform:uppercase;color:#8CB8FF;">{e(eyebrow)}</p>\n'
+        f'<h1 style="margin:0 0 18px;font-family:{_APP_SERIF};font-size:26px;line-height:1.2;font-weight:500;'
+        f'letter-spacing:-0.02em;color:#F5F7FA;">{e(lead)}</h1>\n'
+        '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 18px;">\n'
+        f'  <tr><td style="padding:14px 20px;border:1px solid #262A31;border-radius:8px;background:#0F1114;'
+        f'font-family:{_APP_MONO};font-size:36px;line-height:1;letter-spacing:0.18em;color:#F5F7FA;" class="big">{e(code)}</td></tr>\n'
+        "</table>\n"
+        f'<p style="margin:0 0 14px;">It works for 10 minutes, and only once. {e(tail)}</p>\n'
+        f'<p style="margin:0;font-size:13px;color:#7D8591;">Asked for at {e(at)} \u00b7 {e(device)}. '
+        "If that wasn\u2019t you, ignore this email. Nobody can get in without the code.</p>"
+    )
+    subject = f"{code} is your /markets code"
     return Email(
-        subject=f"{code} is your /markets login code",
-        html=_shell(f"Your login code is {code}", "Your login code", body, footer, logomark_paths),
+        subject=subject,
+        html=_app_layout(subject, preheader, body, footer),
         text=(
-            f"Your /markets login code is {code}. It expires in 10 minutes.\n\n"
-            "If you didn't request it, ignore this email.\n\n"
-            "/markets never places, changes or cancels an order for you. "
-            "You trade on Zerodha's Kite."
+            f"{subject}\n\n{lead}\n\nIt works for 10 minutes, and only once.\n\n"
+            f"Asked for at {at} \u00b7 {device}. If that wasn\u2019t you, ignore this email. "
+            f"Nobody can get in without the code.\n\n--\n{footer}"
         ),
     )
 
