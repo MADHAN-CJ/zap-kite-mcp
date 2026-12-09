@@ -245,6 +245,17 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             client.client_id, data["subject"], scopes or data["scopes"], data.get("resource")
         )
 
+    def _accepted_resources(self) -> list[str]:
+        """RFC 8707 audiences this deployment serves: the main MCP and, when enabled, the /nse MCP.
+        Both MCPs share one provider (same accounts, same scope), so a token minted for either is
+        accepted by both; tokens for any other resource are refused. Before 2026-12-09 only the
+        main URL was accepted, which made every /nse connector loop on 401 after a successful login."""
+        s = self._settings
+        out = [s.mcp_url]
+        if s.nse_enabled:
+            out.append(s.nse_mcp_url)
+        return out
+
     async def load_access_token(self, token: str) -> AccessToken | None:
         row = self._db.one(
             "SELECT data, expires_at FROM oauth_tokens WHERE token_hash = %s AND kind = 'access' "
@@ -254,7 +265,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         if row is None:
             return None
         resource = row["data"].get("resource")
-        if resource and not same_resource(resource, self._settings.mcp_url):
+        if resource and not any(same_resource(resource, r) for r in self._accepted_resources()):
             log.warning("access token issued for another resource: %s", resource)
             return None
         return AccessToken(
