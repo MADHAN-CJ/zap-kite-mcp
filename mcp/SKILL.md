@@ -244,7 +244,56 @@ z.option_chain(underlying, expiry=None, strikes_around=10, exchange=None)
 ```
 
 Commodity and currency chains use the front future as the spot (`spot_source`
-says so). OI is contracts; multiply by `lot_size` for units.
+says so). Kite reports `oi` (and `volume`) in UNITS of the underlying, not contracts;
+NSE's option chain shows contracts. Divide by `lot_size` for NSE-style contracts
+(Nifty lot = 65) and always name the unit when you quote OI.
+
+## Open interest
+
+Kite's `oi` and `volume` are **units of the underlying**; NSE's option chain shows
+**contracts**. Divide by `lot_size` for contracts and name the unit every time.
+
+**Change in OI.** Kite has no previous-day OI field, so compute the change from
+candles that carry `oi` and say which baseline you used. "Since yesterday's close"
+= the previous session's DAILY bar from `z.daily_candles(..., days_back=5)` (its
+`oi` is the end-of-day figure NSE's chain uses as the base) — not the last intraday
+bar, which is a 15:15/15:25 snapshot; "since the open" = today's first intraday bar.
+Kite's OI is an intraday snapshot that can differ from NSE's end-of-day figures by
+a few percent, so for a past day say "Kite's data; NSE's final figure may differ".
+
+**Futures build-up** for a day = price change and OI change over that day's CLOSED
+daily bar versus the previous one. Give both numbers with the label:
+
+| Price | OI | Label |
+|---|---|---|
+| up | up | long build-up |
+| down | up | short build-up |
+| up | down | short covering |
+| down | down | long unwinding |
+
+```python
+# "Was Friday long build-up in NIFTY futures?"
+import zapkite as z
+
+f = z.futures_list("NIFTY")[0]                    # front future
+d = z.daily_candles(f"{f['exchange']}:{f['tradingsymbol']}", days_back=15)  # oi included
+day = "2026-12-04"
+i = next(i for i, r in enumerate(d) if r["time"][:10] == day)
+prev, cur = d[i - 1], d[i]
+dp, doi = cur["close"] - prev["close"], cur["oi"] - prev["oi"]
+label = {(True, True): "long build-up", (False, True): "short build-up",
+         (True, False): "short covering", (False, False): "long unwinding"}[(dp > 0, doi > 0)]
+print(f"{f['tradingsymbol']} {day}: close {dp:+,.1f}, OI {doi:+,} units "
+      f"({doi / f['lot_size']:+,.0f} contracts, {doi / prev['oi'] * 100:+.1f}%) -> {label} (Kite data; NSE final may differ)")
+```
+
+**Reading OI.** Open interest cannot tell writers from buyers. Describe the
+positioning ("the largest call OI sits at 26,000", "put OI rose most at 25,700")
+and present support/resistance, "writers added/covered", max pain and PCR as the
+usual market reading, not something the data confirms: "the usual reading is
+resistance; the data does not show who wrote it". Never phrase these as price
+targets or predictions, and say when PCR or max pain covers only the fetched
+strike window rather than the whole chain.
 
 ## Indicators, dates, helpers
 
@@ -393,7 +442,11 @@ for sym, px, chg in sorted(rows, key=lambda r: -abs(r[2] or 0)):
 
 State prices and statistics exactly as returned; never fill a gap with an invented
 number. Say which instrument a price is from (the NSE share, the front future, a
-specific option contract) and whether the market is open. Greeks and IV are
+specific option contract) and whether the market is open — from `z.market_status()`
+or the last bar's `time` in the script, never from the clock in your head — with
+the data time ("as of 14:05 IST, market open" / "Friday's close, 4 Dec"). Exchange
+holidays are not modelled: on a weekday with no fresh bars, say so rather than
+calling the market closed. Greeks and IV are
 computed, not Kite's: say "indicative". If the session has expired, say so and
 send the user to the web app; do not ask for credentials in chat. Timestamps are
 IST.
