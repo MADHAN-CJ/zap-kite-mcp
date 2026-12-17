@@ -31,6 +31,10 @@ FINAL = ("EXPIRED", "CANCELLED")
 MARKETS = tuple(HOURS)
 
 _CURRENCY_RE = re.compile(r"\b(CDS|BCD|USDINR|EURINR|GBPINR|JPYINR)\b")
+_NFO_RE = re.compile(
+    r"\bNFO\b|\boption_chain\(|\bnearest_expiry\(|\bfind_option_contracts\(|\bfutures_list\(|"
+    r"\b[A-Z&-]+\d{2}[A-Z0-9]{1,5}\d*(CE|PE|FUT)\b"
+)
 _MCX_RE = re.compile(
     r"\bMCX\b|\b(GOLD|SILVER|CRUDEOIL|NATURALGAS|COPPER|ZINC|ALUMINIUM|NICKEL|LEAD)\b"
 )
@@ -73,6 +77,8 @@ def infer_market(script: str, market: str | None) -> str:
         return "MCX"
     if _CURRENCY_RE.search(script):
         return "CDS"
+    if _NFO_RE.search(script):
+        return "NFO"  # option/future scripts follow derivatives hours (to 15:45), not cash hours
     return "NSE"
 
 
@@ -135,6 +141,7 @@ class Watchers:
         runner: Runner,
         mailer: Mailer,
         identity: Identity,
+        sessions: Any | None = None,
     ) -> None:
         self._settings = settings
         self._db = db
@@ -142,7 +149,16 @@ class Watchers:
         self._runner = runner
         self._mailer = mailer
         self._identity = identity
+        self._sessions = sessions  # zap_kite_mcp.sessions.MarketSessions; None = built-in hours
         self._app_delivery = False
+
+    def _is_open(self, market: str) -> bool:
+        return self._sessions.is_open(market) if self._sessions is not None else is_open(market)
+
+    def _hours_text(self, market: str) -> str:
+        return (
+            self._sessions.hours_text(market) if self._sessions is not None else hours_text(market)
+        )
 
     @property
     def page_url(self) -> str:
@@ -231,7 +247,7 @@ class Watchers:
             "label": label,
             "checkEveryMinutes": check_every_minutes,
             "market": mkt,
-            "hours": f"{mkt} {hours_text(mkt)}",
+            "hours": f"{mkt} {self._hours_text(mkt)}",
             "expiresAt": expires.date().isoformat(),
             "dryRun": {"met": res["met"], "value": res["value"], "detail": res["detail"]},
             "alreadyMet": res["met"],
@@ -298,7 +314,7 @@ class Watchers:
     def sweep(self, force: bool = False, min_gap_minutes: int | None = None) -> dict[str, Any]:
         """One sweeper tick: retry unsent emails, expire, run due checks per user, mail expiries."""
         self._app_delivery = app_delivery_enabled(self._db)
-        open_markets = {m for m in MARKETS if is_open(m)}
+        open_markets = {m for m in MARKETS if self._is_open(m)}
         report: dict[str, Any] = {
             "ranAt": _now().isoformat(timespec="seconds"),
             "marketsOpen": sorted(open_markets),

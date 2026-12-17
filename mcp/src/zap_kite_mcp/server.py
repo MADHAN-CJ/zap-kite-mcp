@@ -51,6 +51,7 @@ from .mail import Mailer
 from .nse_gateway import NseGateway
 from .oauth import ALL_SCOPES, LoginExpired, OAuthProvider
 from .runner import Runner
+from .sessions import MarketSessions
 from .watchers import BROKER_REASONS, Watchers
 
 log = logging.getLogger("zap_kite_mcp")
@@ -67,7 +68,7 @@ HOW TO USE
 - Errors explain themselves: TokenExpired means the user must log in to Zerodha again in the /markets app (sessions end every morning around 06:00 IST; call auth_status for the link). DataPlanMissing means the Kite Connect app lacks the market-data plan. CallBudgetExceeded means fetch less (batch quote keys, fewer strikes, wider intervals). RateLimited means Kite throttled the shared app key; wait a few seconds.
 - IDS: quote keys are "EXCHANGE:TRADINGSYMBOL" ("NSE:INFY", "NFO:NIFTY25OCT24700CE", "MCX:GOLD25DECFUT"); z.resolve_symbol("TCS" | "NIFTY" | "GOLD" | "USDINR") picks the instrument to quote or chart (stock → NSE share, index → spot index, commodity/currency → nearest future). Option underlyings are plain names (NIFTY, BANKNIFTY, FINNIFTY, SENSEX, RELIANCE, GOLD, CRUDEOIL, USDINR). Candle intervals: 1, 3, 5, 10, 15, 30, 60 minutes or day.
 - Kite has NO option-chain or greeks API: z.option_chain derives the chain from the instrument dump plus ONE batched quote and computes Black-76 IV/greeks (indicative). Expired option contracts are not available; z.continuous_futures gives rolling futures history.
-- Hours (Mon–Fri): NSE/BSE/NFO/BFO 09:15–15:30, CDS/BCD 09:00–17:00, MCX 09:00–23:30 IST; check z.market_status(). Off-hours, quotes are the last traded price. Money is ₹.
+- Hours (Mon–Fri): NSE/BSE cash 09:15–15:30; NFO/BFO derivatives 09:15–15:45 (index contracts expiring that day stop 15:30); CDS/BCD 09:00–17:00; MCX 09:00–23:55 (23:30 mid-Mar to early Nov) IST. Exchange holidays are known. Every run_python result carries a `--- market ---` line with each exchange's state right now ("open until 15:45" / "closed (Christmas)"); state open/closed ONLY from it or z.market_status(), never from the clock. Off-hours, quotes are the last traded price. Money is ₹.
 - The library cannot place, modify or cancel orders. If asked to trade, say so; the user trades in Kite.
 
 zapkite REFERENCE (exact signatures; z.<name>):
@@ -84,9 +85,10 @@ credentials into this chat.\
 
 CREATE_WATCHER_DESCRIPTION = """\
 Create a market watcher: a background check that runs a Python script on a schedule during
-that market's hours (NSE/BSE/NFO/BFO 09:15–15:30, CDS 09:00–17:00, MCX 09:00–23:30 IST,
-Mon–Fri) with the user's Kite data, and EMAILS the user when its condition BECOMES true.
-`market` is auto-detected from the script (MCX for commodities, CDS for currency, else NSE);
+that market's hours (NSE/BSE 09:15–15:30, NFO/BFO 09:15–15:45, CDS 09:00–17:00, MCX
+09:00–23:55 IST, Mon–Fri, exchange holidays skipped) with the user's Kite data, and EMAILS the
+user when its condition BECOMES true. `market` is auto-detected from the script (MCX for
+commodities, CDS for currency, NFO for options/futures, else NSE);
 pass NSE, BSE, NFO, BFO, MCX, CDS or BCD to override. Use it when the user asks to be alerted,
 notified or watched about a market condition (price level, indicator cross, OI change).
 
@@ -156,8 +158,10 @@ class App:
     runner: Runner
     watchers: Watchers
     provider: OAuthProvider
+    sessions: MarketSessions
 
     def close(self) -> None:
+        self.sessions.close()
         self.db.close()
 
 
@@ -183,9 +187,12 @@ def build_app(
         if broker.mark_token_expired(user_id) and watchers_ref:
             watchers_ref[0].pause_for_broker(user_id, BROKER_REASONS["token_expired"])
 
-    gateway = Gateway(settings, broker, tokens, on_token_expired, transport=kite_transport)
+    sessions = MarketSessions(settings, transport=slash_api_transport)
+    gateway = Gateway(
+        settings, broker, tokens, on_token_expired, transport=kite_transport, sessions=sessions.snapshot
+    )
     nse_gateway = NseGateway(settings, tokens, transport=slash_api_transport)
-    watchers = Watchers(settings, db, broker, runner, mailer, identity)
+    watchers = Watchers(settings, db, broker, runner, mailer, identity, sessions=sessions)
     watchers_ref.append(watchers)
     cimd_http = httpx.AsyncClient(transport=cimd_transport) if cimd_transport else None
     provider = OAuthProvider(settings, db, cimd_http)
@@ -201,7 +208,22 @@ def build_app(
         runner,
         watchers,
         provider,
+        sessions,
     )
+
+
+MARKET_SECTION = "--- market ---"
+
+
+def with_market_stamp(text: str, stamp: dict[str, Any]) -> str:
+    """Insert the exchange calendar ("NFO": "open until 15:45", …) between the head line and
+    the stdout section of a run result, so the model (and the app) read open/closed from the
+    exchange calendar instead of guessing from the clock. Before stdout so existing parsers that
+    slice from "--- stdout ---" are unaffected."""
+    marker = "--- stdout ---"
+    block = f"{MARKET_SECTION}\n{json.dumps(stamp, ensure_ascii=False)}\n"
+    i = text.find(marker)
+    return text + "\n" + block.rstrip("\n") if i < 0 else text[:i] + block + text[i:]
 
 
 def broker_message(reason: str, app_url: str) -> str:
@@ -335,7 +357,7 @@ def build_server(app: App) -> KiteServer:
             timeout = min(timeout, s.script_timeout_openai_s)
         async with run_gate:
             result = await anyio.to_thread.run_sync(app.runner.run, user_id, code, timeout)
-        text = result.text()
+        text = with_market_stamp(result.text(), await anyio.to_thread.run_sync(app.sessions.compact))
         after = await anyio.to_thread.run_sync(app.broker.creds, user_id)
         if not isinstance(after, Creds):
             text += f"\n\n[{broker_message(after, s.app_url)}]"

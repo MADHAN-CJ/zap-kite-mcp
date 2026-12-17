@@ -96,6 +96,28 @@ class FakeSlashApi:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.calls.append(request)
+        if request.url.path == "/v1/market/status":
+            # the exchange calendar the server's MarketSessions reads: Wed 2026-12-09 15:35 IST,
+            # cash closed, derivatives still open (CAS 2.0), MCX open
+            def ex(open_: bool, opens: str, closes: str, idx: str | None = None) -> dict[str, Any]:
+                return {"open": open_, "phase": "open" if open_ else "closed", "opens": opens, "closes": closes, "index_expiry_close": idx, "next_change": None, "session_source": "test", "holiday": None}
+
+            return httpx.Response(
+                200,
+                json={
+                    "delayed": True,
+                    "data": {
+                        "path": request.url.path,
+                        "now": "2026-12-09T15:35:00+05:30",
+                        "sessions_source": "db",
+                        "exchanges": {
+                            "NSE": ex(False, "09:15", "15:30"), "BSE": ex(False, "09:15", "15:30"),
+                            "NFO": ex(True, "09:15", "15:45", "15:30"), "BFO": ex(True, "09:15", "15:45", "15:30"),
+                            "CDS": ex(True, "09:00", "17:00"), "BCD": ex(True, "09:00", "17:00"), "MCX": ex(True, "09:00", "23:55"),
+                        },
+                    },
+                },
+            )
         return httpx.Response(
             200,
             json={
@@ -406,6 +428,16 @@ def test_kite_connect_and_run_python_through_gateway(h: Harness) -> None:
     assert not is_error, text
     out = json.loads(text.split("--- stdout ---\n")[1].strip())
     assert out == {"user": "AB1234", "tcs": 3500.0, "leak": [], "gw": True}
+    # every run carries the exchange calendar, between the head line and stdout
+    market = json.loads(text.split("--- market ---\n")[1].split("\n")[0])
+    assert market["NFO"] == "open until 15:45" and market["NSE"] == "closed (hours 09:15-15:30)" and market["source"] == "slash-api"
+    assert text.index("--- market ---") < text.index("--- stdout ---")
+    # and the script itself can ask: z.market_status() goes through the gateway to the same calendar
+    text, is_error = mcp.tool(
+        "run_python",
+        code="import json, zapkite as z\ns=z.market_status()\nprint(json.dumps({'src': s['source'], 'nfo': s['markets']['NFO']['open'], 'nse': s['markets']['NSE']['open'], 'ha': s['holiday_aware'], 'open': z.is_open('NFO')}))",
+    )
+    assert not is_error and json.loads(text.split("--- stdout ---\n")[1].split("\n")[0]) == {"src": "slash-api", "nfo": True, "nse": False, "ha": True, "open": True}, text
     upstream = [r for r in h.fake.calls if r.url.path == "/quote/ltp"]
     assert upstream and upstream[-1].headers["Authorization"] == f"token {API_KEY}:{ACCESS_TOKEN}"
 

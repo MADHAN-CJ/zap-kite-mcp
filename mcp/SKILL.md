@@ -169,13 +169,18 @@ z.find_option_contracts(underlying, expiry=None, option_type=None, strike=None, 
 z.futures_list(
     underlying
 )  # live futures, nearest first; z.expiry_list / z.nearest_expiry for options
-z.market_status()  # {now_ist, weekday, markets: {NSE: {open, hours}, MCX: …}}
+z.market_status()  # {now_ist, markets: {NFO: {open, phase, opens, closes, next_change, holiday}, …}, holiday_aware, source}
 ```
 
-Hours (Mon–Fri): NSE/BSE/NFO/BFO 09:15–15:30, CDS/BCD 09:00–17:00, MCX 09:00–23:30
-IST. Exchange holidays are not modelled. Off-hours, quotes are the last traded
-price. Money is ₹. Trading symbols in positions look like `NIFTY25OCT24700CE`
-(monthly) or `NIFTY25O1624700CE` (weekly), `RELIANCE25OCTFUT`, `GOLD25DECFUT`.
+Hours (Mon–Fri): NSE/BSE cash 09:15–15:30; NFO/BFO derivatives 09:15–15:45 (an index
+contract expiring that day stops at 15:30); CDS/BCD 09:00–17:00; MCX 09:00–23:55
+(23:30 from mid-March to early November) IST. Holidays are modelled: `z.market_status()`
+reads the exchange calendar (hours from the latest circulars + holiday list) and returns
+`{markets: {NFO: {open, phase, opens, closes, next_change, holiday, index_expiry_close}, …},
+holiday_aware, source}`. Every run_python result also carries a `--- market ---` line with
+each exchange's state right now. Say open/closed ONLY from those — never from the clock in
+your head. Off-hours, quotes are the last traded price. Money is ₹. Trading symbols in
+positions look like `NIFTY25OCT24700CE` (monthly) or `NIFTY25O1624700CE` (weekly), `RELIANCE25OCTFUT`, `GOLD25DECFUT`.
 
 ## Account
 

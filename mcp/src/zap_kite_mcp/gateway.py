@@ -34,6 +34,7 @@ READ_PATHS = (
     "mf/instruments",
     "gtt/triggers",
 )
+MARKET_STATUS_PATH = "market/status"
 RUN_TOKEN_TTL_S = 300
 UPSTREAM_TIMEOUT_S = 60.0
 
@@ -86,11 +87,13 @@ class Gateway:
         on_token_expired: Callable[[str], None],
         transport: httpx.AsyncBaseTransport | None = None,
         limiter: RateLimiter | None = None,
+        sessions: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self._settings = settings
         self._broker = broker
         self._tokens = tokens
         self._on_token_expired = on_token_expired
+        self._sessions = sessions
         self._limiter = limiter or RateLimiter()
         self._client = httpx.AsyncClient(transport=transport, timeout=UPSTREAM_TIMEOUT_S)
         self.calls = 0
@@ -106,6 +109,13 @@ class Gateway:
         if user_id is None:
             return _kite_error(401, "TokenException", "Run token missing or expired")
         path = request.path_params["path"]
+        if request.method == "GET" and path.strip("/") == MARKET_STATUS_PATH:
+            # exchange calendar (hours from the latest circulars + holidays), served by this
+            # server from slash-api's view — not a Kite endpoint: no Kite session, no rate budget
+            if self._sessions is None:
+                return _kite_error(503, "GeneralException", "market status is not available")
+            snap = await anyio.to_thread.run_sync(self._sessions)
+            return JSONResponse({"status": "success", "data": snap})
         if request.method != "GET" or not _allowed(path):
             return _kite_error(
                 403, "PermissionException", f"{request.method} /{path} is not a read endpoint"
