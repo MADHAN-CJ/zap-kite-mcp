@@ -184,6 +184,19 @@ def test_compact_stamp_and_market_section_placement(settings: Settings) -> None:
     assert with_market_stamp("no sections", stamp).endswith(json.dumps(stamp, ensure_ascii=False))
 
 
+def test_sandbox_bridge_lets_market_status_through() -> None:
+    # the bwrap bridge re-checks the allow-list before forwarding; live bug 2026-12-18: its 403
+    # ("Only Kite read endpoints are allowed") made z.market_status() fall back to built-in hours
+    from zap_kite_mcp.gateway import _allowed
+    from zap_kite_mcp.sandbox import allowed_gateway_target, budget_exempt
+
+    assert _allowed("market/status") and _allowed("/market/status/")
+    assert allowed_gateway_target("/kite/market/status")
+    assert budget_exempt("/kite/market/status") and not budget_exempt("/kite/quote/ltp")
+    assert not allowed_gateway_target("/kite/market/status/../orders")
+    assert not _allowed("market") and not _allowed("market/other")
+
+
 def test_gateway_serves_market_status_without_a_kite_session(settings: Settings) -> None:
     from starlette.applications import Starlette
     from starlette.routing import Route

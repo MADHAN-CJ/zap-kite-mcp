@@ -19,7 +19,7 @@ import zapkite
 from zapkite.http import _timeout_for
 
 from . import nse_gateway
-from .gateway import _allowed
+from .gateway import MARKET_STATUS_PATH, _allowed
 
 
 @dataclass(frozen=True)
@@ -142,6 +142,11 @@ class Sandbox:
         return [*command, "--", sys.executable, "-I", "-u", "-c", bootstrap]
 
 
+def budget_exempt(target: str) -> bool:
+    """Requests served by this server itself (the exchange calendar) cost no Kite budget."""
+    return unquote(urlsplit(target).path) == f"{KITE.prefix}{MARKET_STATUS_PATH}"
+
+
 def allowed_gateway_target(target: str, kind: GatewayKind = KITE) -> bool:
     parsed = urlsplit(target)
     path = unquote(parsed.path)
@@ -193,11 +198,12 @@ class GatewayBridge:
                 if not allowed_gateway_target(self.path, bridge.kind):
                     self.send_error(403, f"Only {bridge.kind.label} read endpoints are allowed")
                     return
-                with bridge.lock:
-                    if bridge.remaining <= 0:
-                        self.send_error(429, "Run request budget exceeded")
-                        return
-                    bridge.remaining -= 1
+                if not budget_exempt(self.path):
+                    with bridge.lock:
+                        if bridge.remaining <= 0:
+                            self.send_error(429, "Run request budget exceeded")
+                            return
+                        bridge.remaining -= 1
                 try:
                     response = bridge.client.get(
                         bridge.gateway_url + self.path,

@@ -70,6 +70,8 @@ class RunTokens:
 
 def _allowed(path: str) -> bool:
     p = path.strip("/")
+    if p == MARKET_STATUS_PATH:
+        return True  # served by this server (exchange calendar), see Gateway.handle
     return any(p == base or p.startswith(base + "/") for base in READ_PATHS)
 
 
