@@ -20,6 +20,15 @@ be recoverable.
 - Watchers: Claude writes a condition, the /markets server checks it on a schedule during
   market hours and e-mails you when it becomes true. No AI tokens are spent on the checks.
 
+## Data sources
+
+The connector serves two data sources, and Claude lists the ones you can use, follows the one
+you name, and asks when a question could be answered by more than one:
+
+- **Zerodha**: your own account plus live market data. Needs the Zerodha login in step 2.
+- **NSE market data**: NSE stocks, indices and futures, 15 minutes delayed. Works without a
+  broker login; it has no account data, options, BSE or MCX.
+
 ## How to use it
 
 1. Install the plugin and connect the bundled **/markets** connector from the plugin's
@@ -29,10 +38,12 @@ be recoverable.
 3. Ask Claude: "How is my portfolio doing?", "Is TCS bullish?", "What are NIFTY option writers
    positioned for this expiry?", "E-mail me when gold crosses 78,000."
 
-Claude answers by writing a short Python script against the `zapkite` library and running it
-on the /markets server through the `run_python` tool. Only what the script prints comes back
+Step 2 is optional if NSE market data is all you need. Claude answers by writing a short
+Python script against the chosen source's library and running it on the /markets server
+through the `run_python` tool. Only what the script prints comes back
 to Claude, so large data such as candles and option chains never enters the conversation.
-The bundled skill teaches Claude the library and the watcher contract.
+The bundled skill teaches Claude the Zerodha library and the watcher contract; the connector
+returns the guide for each data source on request.
 
 ## What data it sends and stores
 

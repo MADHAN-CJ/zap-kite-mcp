@@ -5,14 +5,24 @@ description: Query a live Zerodha (Kite Connect) account and Indian market data 
 
 # /markets Kite data via Python
 
-You have one data tool: **`run_python(code)`**. It executes your Python on /markets'
-server, where the user's Kite session is already wired in through a local gateway,
-and returns whatever the script printed. The data never enters your context unless
-you print it, so for any question that needs more than one number write a script
-and **print the conclusion**, not the rows.
+You have one data tool: **`run_python(code, channel="kite")`**. It executes your
+Python on /markets' server, where the user's Kite session is already wired in through
+a local gateway, and returns whatever the script printed. The data never enters your
+context unless you print it, so for any question that needs more than one number
+write a script and **print the conclusion**, not the rows.
 
-Two more tools exist: `auth_status` (who is signed in, whether the Zerodha session
-is usable, the web-app link) and the watcher pair `create_watcher` / `list_watchers`.
+The /markets connector serves several data sources ("channels") from one endpoint,
+and this guide covers the Zerodha (Kite) one. `list_data_channels` shows which
+sources the user can use right now; `get_data_source_guide(channel)` returns the
+guide for any of them. Pass `channel="kite"` on every `run_python` and
+`create_watcher` call written from this guide. **Choosing the source:** use the one
+the user named; if only one is available, or only one can answer (the user's own
+positions, holdings, funds and orders exist only on a broker source), use that one;
+otherwise ask the user which data source they want and keep their answer for the
+rest of the conversation.
+
+More tools exist: `auth_status` (who is signed in, whether the Zerodha session is
+usable, the web-app link) and the watcher pair `create_watcher` / `list_watchers`.
 
 ## Model the question as a function
 
@@ -317,7 +327,7 @@ z.pp(value, limit=4000)      z.help_api()                z.is_nan(x)
 
 ## Watchers
 
-`create_watcher(symbol, label, script, check_every_minutes=1, expires_in_days=30, market="auto")`
+`create_watcher(symbol, label, script, channel="kite", check_every_minutes=1, expires_in_days=30, market="auto")`
 arms an e-mail alert. The script runs in this same sandbox on the schedule during
 that market's hours (auto-detected: MCX for commodities, CDS for currency, else
 NSE), so keep it to one or two calls and resolve keys now, hard-coding them. Its
