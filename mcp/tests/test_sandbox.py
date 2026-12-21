@@ -14,6 +14,7 @@ from zap_kite_mcp.config import Settings
 from zap_kite_mcp.gateway import RunTokens
 from zap_kite_mcp.runner import Runner
 from zap_kite_mcp.sandbox import (
+    NSE,
     GatewayBridge,
     Sandbox,
     SandboxUnavailable,
@@ -67,6 +68,53 @@ def test_bridge_binds_identity_and_budget(socket_dir: Path) -> None:
         assert client.post("http://gateway/kite/orders").status_code == 501
         assert client.get("http://gateway/internal/sweep").status_code == 403
         assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("path", "ok"),
+    [
+        ("/nse-data/prices/latest?instruments=NSE:TCS", True),
+        ("/nse-data/market/status", True),
+        ("/kite/quote?i=NSE:TCS", False),
+        ("/nse-data/../kite/quote", False),
+        ("/nse-data/%2e%2e/kite/quote", False),
+        ("/nse-data/healthz", False),
+        ("http://evil.example/nse-data/market/status", False),
+    ],
+)
+def test_nse_bridge_targets(path: str, ok: bool) -> None:
+    assert allowed_gateway_target(path, NSE) is ok
+    if ok:
+        assert not allowed_gateway_target(path)  # an NSE target is never a Kite target
+
+
+def test_nse_bridge_forwards_only_nse_reads(socket_dir: Path) -> None:
+    calls: list[httpx.Request] = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json={"data": "synthetic"})
+
+    bridge = GatewayBridge(socket_dir / "nse.sock", "http://localhost:8019", "nse-token", 5, NSE)
+    bridge.client.close()
+    bridge.client = httpx.Client(transport=httpx.MockTransport(upstream))
+    with bridge, httpx.Client(transport=httpx.HTTPTransport(uds=str(bridge.path))) as client:
+        assert client.get("http://gateway/nse-data/market/status").status_code == 200
+        assert client.get("http://gateway/kite/quote?i=NSE:TCS").status_code == 403
+        assert client.get("http://gateway/kite/user/profile").status_code == 403
+    assert [str(c.url) for c in calls] == ["http://localhost:8019/nse-data/market/status"]
+    assert calls[0].headers["authorization"] == "Bearer nse-token"
+    assert calls[0].extensions["timeout"]["read"] == 25
+
+
+def test_nse_runs_mount_only_slashnse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import slashnse
+
+    monkeypatch.setattr("zap_kite_mcp.sandbox.shutil.which", lambda _: "/usr/bin/bwrap")
+    monkeypatch.setattr("zap_kite_mcp.sandbox.sys.platform", "linux")
+    command = Sandbox().command(tmp_path / "ws", tmp_path / "job", {}, (slashnse,))
+    mounts = [command[i + 2] for i, arg in enumerate(command) if arg == "--ro-bind"]
+    assert "/library/slashnse" in mounts and "/library/zapkite" not in mounts
 
 
 def test_missing_sandbox_never_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:

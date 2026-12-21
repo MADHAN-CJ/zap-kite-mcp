@@ -63,10 +63,32 @@ class Settings:
     dev_login_code: str
     risk_free_rate: str
     openai_apps_challenge: str
+    # Trusted first-party app (the /markets web app on eve): it mints per-user access
+    # tokens with the RFC 7523 jwt-bearer grant instead of sending users through the
+    # login pages. All three must be set to enable the grant; empty = disabled.
+    trusted_client_id: str
+    trusted_client_secret: str
+    assertion_secret: str
+    # slash-api (NSE delayed data). Both set = the /nse MCP server and its data gateway are
+    # mounted; empty = disabled.
+    slash_api_url: str
+    slash_api_jwt_secret: str
+
+    @property
+    def identity_assertion_enabled(self) -> bool:
+        return bool(self.trusted_client_id and self.trusted_client_secret and self.assertion_secret)
+
+    @property
+    def nse_enabled(self) -> bool:
+        return bool(self.slash_api_url and self.slash_api_jwt_secret)
 
     @property
     def mcp_url(self) -> str:
         return f"{self.public_url}/"
+
+    @property
+    def nse_mcp_url(self) -> str:
+        return f"{self.public_url}/nse"
 
     @property
     def workspace_dir(self) -> Path:
@@ -85,6 +107,23 @@ def load_settings() -> Settings:
     if not api_key or not api_secret:
         raise ConfigError("KITE_API_KEY and KITE_API_SECRET must be set")
     state_dir = Path(_env("ZAP_KITE_MCP_STATE_DIR") or "~/.zap-kite-mcp").expanduser()
+    trusted = (
+        _env("ZAP_KITE_MCP_TRUSTED_CLIENT_ID"),
+        _env("ZAP_KITE_MCP_TRUSTED_CLIENT_SECRET"),
+        _env("ZAP_KITE_MCP_ASSERTION_SECRET"),
+    )
+    if any(trusted) and not all(trusted):
+        raise SystemExit(
+            "Set all of ZAP_KITE_MCP_TRUSTED_CLIENT_ID, ZAP_KITE_MCP_TRUSTED_CLIENT_SECRET and "
+            "ZAP_KITE_MCP_ASSERTION_SECRET, or none of them."
+        )
+    if trusted[2] and len(trusted[2]) < 32:
+        raise SystemExit("ZAP_KITE_MCP_ASSERTION_SECRET must be at least 32 characters.")
+    slash_api = (_env("SLASH_API_URL").rstrip("/"), _env("SLASH_API_JWT_SECRET"))
+    if any(slash_api) and not all(slash_api):
+        raise ConfigError("Set both SLASH_API_URL and SLASH_API_JWT_SECRET, or neither.")
+    if slash_api[1] and len(slash_api[1]) < MIN_SECRET_LEN:
+        raise ConfigError(f"SLASH_API_JWT_SECRET must be at least {MIN_SECRET_LEN} characters")
     return Settings(
         database_url=database_url,
         public_url=(_env("ZAP_KITE_MCP_PUBLIC_URL") or DEFAULT_PUBLIC_URL).rstrip("/"),
@@ -98,7 +137,7 @@ def load_settings() -> Settings:
         session_secret=_secret("SESSION_SECRET"),
         creds_encryption_key=_secret("CREDS_ENCRYPTION_KEY"),
         resend_api_key=_env("RESEND_API_KEY"),
-        email_from=_env("EMAIL_FROM") or "/markets <no-reply@example.com>",
+        email_from=_env("EMAIL_FROM") or "Slash Markets <login-link@slash.markets>",
         sweep_secret=_env("SWEEP_SECRET"),
         sweep_interval_s=_int("SWEEP_INTERVAL_SECONDS", 60),
         state_dir=state_dir,
@@ -114,4 +153,9 @@ def load_settings() -> Settings:
         dev_login_code=_env("DEV_LOGIN_CODE"),
         risk_free_rate=_env("ZAPKITE_RISK_FREE_RATE"),
         openai_apps_challenge=_env("OPENAI_APPS_CHALLENGE_TOKEN"),
+        trusted_client_id=trusted[0],
+        trusted_client_secret=trusted[1],
+        assertion_secret=trusted[2],
+        slash_api_url=slash_api[0],
+        slash_api_jwt_secret=slash_api[1],
     )
