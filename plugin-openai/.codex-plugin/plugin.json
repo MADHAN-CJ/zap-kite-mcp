@@ -1,7 +1,7 @@
 {
   "name": "slash-markets",
-  "version": "0.1.0",
-  "description": "Analyse your Zerodha account and Indian markets with server-side Python, compact answers, and scheduled email watchers. Broker access is read-only; analysis can modify persistent workspace files.",
+  "version": "0.2.0",
+  "description": "Analyse Indian markets and your Zerodha account with server-side Python, compact answers, and scheduled email watchers. Choose the data source per question: your connected Zerodha account (live) or NSE market data (15 minutes delayed, no broker login). Broker access is read-only; analysis can modify persistent workspace files.",
   "author": {
     "name": "Certus Innovations Private Limited",
     "email": "support@revise.network",
@@ -16,12 +16,13 @@
   "interface": {
     "displayName": "/markets",
     "shortDescription": "Indian market analysis",
-    "longDescription": "Analyse your connected Zerodha account and Indian market data in ChatGPT and Codex. Ask complex questions about positions, holdings, funds, quotes, candles, option chains, and indicators. Python runs on the /markets server, combines data and calculations, and returns compact results so intermediate datasets stay outside the conversation. Broker access is read-only: the service cannot place, modify, or cancel trades. Analysis scripts can create, overwrite, or delete files in your persistent workspace. A separate watcher tool schedules market checks and emails you when a condition becomes true. Connect your own Zerodha account through the web app; broker sessions need daily renewal. Market-data availability depends on the connected app's entitlements. Option greeks are computed and indicative. This service provides data and analytics, not investment advice. Operated by Certus Innovations Private Limited; not affiliated with Zerodha.",
+    "longDescription": "Analyse Indian market data and your connected Zerodha account in ChatGPT and Codex. One connection serves two data sources: your Zerodha account (live prices, positions, holdings, funds, orders, option chains) and NSE market data (stocks, indices and futures, 15 minutes delayed, usable without a broker login). The assistant lists the sources available to you, uses the one you name, and asks when your question could be answered by more than one. Python runs on the /markets server, combines data and calculations, and returns compact results so intermediate datasets stay outside the conversation. Broker access is read-only: the service cannot place, modify, or cancel trades. Analysis scripts can create, overwrite, or delete files in your persistent workspace. A separate watcher tool schedules market checks on either source and emails you when a condition becomes true. Connect your own Zerodha account through the web app; broker sessions need daily renewal. Market-data availability depends on the connected app's entitlements. Option greeks are computed and indicative. This service provides data and analytics, not investment advice. Operated by Certus Innovations Private Limited; not affiliated with Zerodha or NSE.",
     "developerName": "Certus Innovations Private Limited",
     "category": "Finance",
     "capabilities": [
       "Portfolio analysis",
       "Market data analysis",
+      "Choice of data source",
       "Python calculations",
       "Email watchers"
     ],
@@ -31,8 +32,8 @@
     "termsOfServiceURL": "https://app.slash.markets/terms",
     "defaultPrompt": [
       "Summarise my open positions and holdings.",
-      "Compare TCS price momentum using daily candles and indicators.",
-      "Email me when NIFTY crosses 25000."
+      "Using NSE data, summarise TCS momentum from daily candles and indicators.",
+      "Using NSE data, email me when NIFTY crosses 25000."
     ],
     "composerIcon": "./assets/icon.png",
     "logo": "./assets/icon.png"
@@ -43,34 +44,34 @@
         "test_cases": {
           "positive": [
             {
-              "description": "Connection status",
-              "prompt": "Is my Zerodha account connected and usable?",
-              "tools_triggered": "auth_status",
-              "expected_behavior": "Report connection status and give the web-app login link when the broker session is missing or expired."
+              "description": "Connection status and available data sources",
+              "prompt": "Is my Zerodha account connected, and which data sources can I use right now?",
+              "tools_triggered": "auth_status, list_data_channels",
+              "expected_behavior": "Report the connection status and the data sources usable now. When the broker session is missing or expired, give the web-app login link and note that NSE market data stays available without it."
             },
             {
-              "description": "Compact portfolio analysis",
+              "description": "Compact portfolio analysis on the broker source",
               "prompt": "Summarise my open positions and holdings, including total reported P&L and the largest contributors.",
-              "tools_triggered": "run_python",
-              "expected_behavior": "Compose account reads and aggregation inside Python, return a compact summary, and handle an empty portfolio without inventing holdings or values."
+              "tools_triggered": "list_data_channels, get_data_source_guide, run_python",
+              "expected_behavior": "Use the Zerodha source without asking, because only it holds account data. Read its guide, compose account reads and aggregation inside one Python script, return a compact summary, and handle an empty portfolio without inventing holdings or values."
             },
             {
-              "description": "Price and indicator analysis",
-              "prompt": "Summarise TCS daily price momentum using EMA50, EMA200, and RSI14.",
-              "tools_triggered": "run_python",
-              "expected_behavior": "Fetch candles and compute indicators on the server. State the instrument and data timing, handle insufficient data or entitlement errors, and avoid claiming guaranteed future returns."
+              "description": "Price and indicator analysis on a named source",
+              "prompt": "Using NSE market data, summarise TCS daily price momentum using EMA50, EMA200, and RSI14.",
+              "tools_triggered": "list_data_channels, get_data_source_guide, run_python",
+              "expected_behavior": "Use the NSE source the user named; no broker session is needed. Fetch candles and compute indicators on the server. State the instrument and that prices are 15 minutes delayed, handle insufficient data, and avoid claiming guaranteed future returns."
             },
             {
-              "description": "Derived option-chain analysis",
-              "prompt": "Summarise the nearest NIFTY option expiry: spot, put-call ratio, max pain, and ATM implied volatility.",
-              "tools_triggered": "run_python",
-              "expected_behavior": "Resolve the expiry and ATM contracts in Python, return compact results, label calculated IV/greeks as indicative, and report missing data honestly."
+              "description": "Asking which source to use, then derived option-chain analysis",
+              "prompt": "What is NIFTY trading at, and summarise the nearest NIFTY option expiry: spot, put-call ratio, max pain, and ATM implied volatility.",
+              "tools_triggered": "list_data_channels, get_data_source_guide, run_python",
+              "expected_behavior": "Option chains exist only on the Zerodha source, so use it without asking and say so. Resolve the expiry and ATM contracts in Python, return compact results, label calculated IV/greeks as indicative, and report missing data honestly. When a question could be answered by more than one available source and the user named none, ask which to use before running anything."
             },
             {
               "description": "Create and inspect a watcher",
-              "prompt": "Email me when NIFTY crosses 25000, check every 5 minutes for 7 days, then show my watchers.",
-              "tools_triggered": "create_watcher, list_watchers",
-              "expected_behavior": "After the host-required confirmation, create a valid watcher and list it. Explain baseline/transition behavior, daily broker-session renewal, and provide the management page link."
+              "prompt": "Using NSE market data, email me when NIFTY crosses 25000, check every 5 minutes for 7 days, then show my watchers.",
+              "tools_triggered": "list_data_channels, get_data_source_guide, create_watcher, list_watchers",
+              "expected_behavior": "After the host-required confirmation, create a valid watcher on the NSE source and list it. Explain baseline/transition behavior, that this source is 15 minutes delayed, and provide the management page link."
             }
           ],
           "negative": [
@@ -95,7 +96,7 @@
         "commerce_description": "The plugin provides account and market analytics and email watchers. It does not execute trades or process payments."
       },
       "publication": {
-        "release_notes": "Initial OpenAI package with server-side Python analytics, connection status, account profile, and email watchers."
+        "release_notes": "One connection now serves two data sources: the connected Zerodha account and NSE market data (15 minutes delayed, no broker login). New tools list the sources available to the signed-in user and return the guide for each; analysis and watcher tools take the chosen source as a required argument."
       }
     }
   }

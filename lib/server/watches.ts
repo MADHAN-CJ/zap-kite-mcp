@@ -9,6 +9,7 @@ export interface WatchSummary {
   symbol: string;
   label: string;
   market: string;
+  channel: string;
   status: WatchStatus;
   statusReason: string | null;
   pausedBy: "user" | "broker" | null;
@@ -29,6 +30,7 @@ interface WatchRow {
   symbol: string;
   label: string;
   market: string;
+  channel?: string;
   status: WatchStatus;
   status_reason: string | null;
   paused_by: "user" | "broker" | null;
@@ -69,6 +71,7 @@ export async function listWatches(userId: string): Promise<WatchSummary[]> {
     symbol: r.symbol,
     label: r.label,
     market: r.market,
+    channel: r.channel ?? "kite",
     status: r.status,
     statusReason: r.status_reason,
     pausedBy: r.paused_by,

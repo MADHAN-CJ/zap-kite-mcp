@@ -12,6 +12,7 @@ from zapkite.config import IST
 from zapkite.markets import HOURS, hours_for, is_open
 
 from .broker import Broker, Creds
+from .channels import Channel, Channels, UnknownChannel
 from .config import Settings
 from .db import Database, Row
 from .emails import session_paused, watcher_alert
@@ -33,6 +34,7 @@ MARKETS = tuple(HOURS)
 _CURRENCY_RE = re.compile(r"\b(CDS|BCD|USDINR|EURINR|GBPINR|JPYINR)\b")
 _NFO_RE = re.compile(
     r"\bNFO\b|\boption_chain\(|\bnearest_expiry\(|\bfind_option_contracts\(|\bfutures_list\(|"
+    r"\bcontinuous_futures\(|"
     r"\b[A-Z&-]+\d{2}[A-Z0-9]{1,5}\d*(CE|PE|FUT)\b"
 )
 _MCX_RE = re.compile(
@@ -141,11 +143,13 @@ class Watchers:
         runner: Runner,
         mailer: Mailer,
         identity: Identity,
+        channels: Channels,
         sessions: Any | None = None,
     ) -> None:
         self._settings = settings
         self._db = db
         self._broker = broker
+        self._channels = channels
         self._runner = runner
         self._mailer = mailer
         self._identity = identity
@@ -182,6 +186,7 @@ class Watchers:
         check_every_minutes: int = 1,
         expires_in_days: int = 30,
         market: str = "auto",
+        channel: str = "kite",
     ) -> dict[str, Any] | str:
         symbol = symbol.strip().upper()[:40]
         label = " ".join(label.split())[:140]
@@ -192,12 +197,23 @@ class Watchers:
         if not EXPIRY_MIN_D <= expires_in_days <= EXPIRY_MAX_D:
             return f"expires_in_days must be between {EXPIRY_MIN_D} and {EXPIRY_MAX_D}."
         try:
+            source = self._channels.get(channel)
+        except UnknownChannel:
+            asked = f"Unknown channel {channel!r}." if channel.strip() else "`channel` is required."
+            return f"{asked} {self._channels.summary(user_id)} Pass one of these ids as `channel`."
+        try:
             mkt = infer_market(script, market)
         except ValueError as e:
             return str(e)
-        creds = self._broker.creds(user_id)
-        if not isinstance(creds, Creds):
-            return BROKER_REASONS[creds]
+        if mkt not in source.markets:
+            return (
+                f'The "{source.id}" data source covers {", ".join(source.markets)} only, and this '
+                f"watcher follows {mkt} hours. Pass market explicitly, or use a data source that "
+                f"covers {mkt}. {self._channels.summary(user_id)}"
+            )
+        reason = self._channels.blocked(source, user_id)
+        if reason is not None:
+            return BROKER_REASONS[reason]
         armed = self._db.one(
             "SELECT count(*) AS n FROM watchers WHERE user_id = %s AND status = 'ARMED'", (user_id,)
         )
@@ -207,7 +223,7 @@ class Watchers:
                 f"Watcher limit reached ({limit} armed). Cancel one on the watchers page first: "
                 f"{self.page_url}"
             )
-        result = self._runner.run(user_id, script)
+        result = self._runner.run(user_id, script, kind=source.id)
         res = parse_result(result.stdout)
         if not res["ok"]:
             return (
@@ -218,10 +234,10 @@ class Watchers:
         wid = secrets.token_hex(8)
         expires = _now() + timedelta(days=expires_in_days)
         self._db.execute(
-            "INSERT INTO watchers (id, user_id, symbol, label, script, market, check_every_s, "
-            "status, baseline_done, latched, last_met, last_value, last_detail, last_checked_at, "
-            "expires_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, 'ARMED', true, %s, %s, %s, %s, now(), %s)",
+            "INSERT INTO watchers (id, user_id, symbol, label, script, market, channel, "
+            "check_every_s, status, baseline_done, latched, last_met, last_value, last_detail, "
+            "last_checked_at, expires_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'ARMED', true, %s, %s, %s, %s, now(), %s)",
             (
                 wid,
                 user_id,
@@ -229,6 +245,7 @@ class Watchers:
                 label,
                 script,
                 mkt,
+                source.id,
                 check_every_minutes * 60,
                 res["met"],
                 res["met"],
@@ -246,6 +263,8 @@ class Watchers:
             "symbol": symbol,
             "label": label,
             "checkEveryMinutes": check_every_minutes,
+            "channel": source.id,
+            "dataTiming": source.timing,
             "market": mkt,
             "hours": f"{mkt} {self._hours_text(mkt)}",
             "expiresAt": expires.date().isoformat(),
@@ -278,6 +297,7 @@ class Watchers:
                     "status": r["status"],
                     "statusReason": r["status_reason"],
                     "pausedBy": r["paused_by"],
+                    "channel": r["channel"],
                     "market": r["market"],
                     "checkEveryMinutes": r["check_every_s"] // 60,
                     "lastCheckedAt": _iso(r["last_checked_at"]),
@@ -296,11 +316,18 @@ class Watchers:
         return out
 
     def pause_for_broker(self, user_id: str, reason: str) -> int:
+        """Pause the watchers that need the broker session; other data sources keep running."""
         return self._db.execute(
             "UPDATE watchers SET status = 'PAUSED', paused_by = 'broker', status_reason = %s, "
-            "updated_at = now() WHERE user_id = %s AND status = 'ARMED'",
-            (reason, user_id),
+            "updated_at = now() WHERE user_id = %s AND status = 'ARMED' AND channel = ANY(%s)",
+            (reason, user_id, self._channels.broker_ids()),
         )
+
+    def _channel_of(self, row: Row) -> Channel | None:
+        try:
+            return self._channels.get(str(row["channel"]))
+        except UnknownChannel:
+            return None
 
     def resume_after_reconnect(self, user_id: str) -> int:
         return self._db.execute(
@@ -386,12 +413,16 @@ class Watchers:
         email = self._identity.email_of(str(row["user_id"]))
         if not email:
             return False
+        checked_at = _now().astimezone(IST).strftime("%d %b %Y, %H:%M IST")
+        source = self._channel_of(row)
+        if source is not None and source.timing != "live":
+            checked_at += f" (data {source.timing})"
         mail = watcher_alert(
             str(row["symbol"]),
             str(row["label"]),
             None if value is None else str(value),
             detail,
-            _now().astimezone(IST).strftime("%d %b %Y, %H:%M IST"),
+            checked_at,
             self.page_url,
             LOGOMARK_PATHS,
             trade_url=self.trade_url(str(row["symbol"]), str(row["market"])),
@@ -401,20 +432,32 @@ class Watchers:
     def _sweep_user(
         self, user_id: str, rows: list[Row], gap_s: int, report: dict[str, Any]
     ) -> None:
-        creds = self._broker.creds(user_id)
-        if not isinstance(creds, Creds):
-            report["pausedByBroker"] += self.pause_for_broker(user_id, BROKER_REASONS[creds])
-            return
+        sources = {str(row["id"]): self._channel_of(row) for row in rows}
+        broker_down = False
+        if any(source is not None and source.needs_broker for source in sources.values()):
+            creds = self._broker.creds(user_id)
+            if not isinstance(creds, Creds):
+                report["pausedByBroker"] += self.pause_for_broker(user_id, BROKER_REASONS[creds])
+                broker_down = True
         for row in rows:
+            source = sources[str(row["id"])]
+            if source is None:
+                report["notes"].append(
+                    f"watcher {row['id']}: data source {row['channel']!r} is off"
+                )
+                continue
+            if source.needs_broker and broker_down:
+                continue
             if row["last_fired_at"] and (_now() - row["last_fired_at"]).total_seconds() < gap_s:
                 report["deferred"] += 1
                 continue
-            result = self._runner.run(user_id, str(row["script"]))
-            if not isinstance(self._broker.creds(user_id), Creds):
+            result = self._runner.run(user_id, str(row["script"]), kind=source.id)
+            if source.needs_broker and not isinstance(self._broker.creds(user_id), Creds):
                 report["pausedByBroker"] += self.pause_for_broker(
                     user_id, BROKER_REASONS["token_expired"]
                 )
-                return
+                broker_down = True
+                continue
             report["checked"] += 1
             res = parse_result(result.stdout)
             if not res["ok"]:

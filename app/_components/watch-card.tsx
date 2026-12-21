@@ -14,6 +14,7 @@ import {
 import { mutateWatch, type WatchAction, type WatchSummary } from "@/lib/client/api";
 import { type TradeForm, tradeFormFor, tradePath } from "@/lib/client/kite-publisher";
 import { cn } from "@/lib/utils";
+import { watchSource } from "@/lib/watch-source";
 
 const STATUS_STYLE: Record<string, string> = {
   ARMED: "bg-positive-surface text-positive",
@@ -78,6 +79,7 @@ export function WatchCard({
   const reason =
     watch.status === "ERROR" || watch.pausedBy === "broker" ? watch.statusReason : null;
   const trade = tradeFormFor(watch.symbol, watch.market);
+  const source = watchSource(watch.channel);
 
   return (
     <div className="flex flex-col gap-2 rounded-2xl border bg-card p-4">
@@ -99,6 +101,10 @@ export function WatchCard({
         </span>
       </div>
       <p className="text-muted-foreground">{watch.label}</p>
+      <p className="text-muted-foreground text-sm">
+        Data source: <span className="text-foreground">{source.name}</span>
+        {source.timing ? ` (${source.timing})` : ""}
+      </p>
       {reason ? <p className="text-negative text-sm">{reason}</p> : null}
       <p className="font-mono text-[14px] text-muted-foreground">
         {checked ? `checked ${checked}` : "not checked yet"}

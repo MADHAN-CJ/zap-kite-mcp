@@ -5,14 +5,24 @@ description: Query a live Zerodha (Kite Connect) account and Indian market data 
 
 # /markets Kite data via Python
 
-You have one data tool: **`run_python(code)`**. It executes your Python on /markets'
-server, where the user's Kite session is already wired in through a local gateway,
-and returns whatever the script printed. The data never enters your context unless
-you print it, so for any question that needs more than one number write a script
-and **print the conclusion**, not the rows.
+You have one data tool: **`run_python(code, channel="kite")`**. It executes your
+Python on /markets' server, where the user's Kite session is already wired in through
+a local gateway, and returns whatever the script printed. The data never enters your
+context unless you print it, so for any question that needs more than one number
+write a script and **print the conclusion**, not the rows.
 
-Two more tools exist: `auth_status` (who is signed in, whether the Zerodha session
-is usable, the web-app link) and the watcher pair `create_watcher` / `list_watchers`.
+The /markets connector serves several data sources ("channels") from one endpoint,
+and this guide covers the Zerodha (Kite) one. `list_data_channels` shows which
+sources the user can use right now; `get_data_source_guide(channel)` returns the
+guide for any of them. Pass `channel="kite"` on every `run_python` and
+`create_watcher` call written from this guide. **Choosing the source:** use the one
+the user named; if only one is available, or only one can answer (the user's own
+positions, holdings, funds and orders exist only on a broker source), use that one;
+otherwise ask the user which data source they want and keep their answer for the
+rest of the conversation.
+
+More tools exist: `auth_status` (who is signed in, whether the Zerodha session is
+usable, the web-app link) and the watcher pair `create_watcher` / `list_watchers`.
 
 ## Model the question as a function
 
@@ -169,13 +179,18 @@ z.find_option_contracts(underlying, expiry=None, option_type=None, strike=None, 
 z.futures_list(
     underlying
 )  # live futures, nearest first; z.expiry_list / z.nearest_expiry for options
-z.market_status()  # {now_ist, weekday, markets: {NSE: {open, hours}, MCX: …}}
+z.market_status()  # {now_ist, markets: {NFO: {open, phase, opens, closes, next_change, holiday}, …}, holiday_aware, source}
 ```
 
-Hours (Mon–Fri): NSE/BSE/NFO/BFO 09:15–15:30, CDS/BCD 09:00–17:00, MCX 09:00–23:30
-IST. Exchange holidays are not modelled. Off-hours, quotes are the last traded
-price. Money is ₹. Trading symbols in positions look like `NIFTY25OCT24700CE`
-(monthly) or `NIFTY25O1624700CE` (weekly), `RELIANCE25OCTFUT`, `GOLD25DECFUT`.
+Hours (Mon–Fri): NSE/BSE cash 09:15–15:30; NFO/BFO derivatives 09:15–15:45 (an index
+contract expiring that day stops at 15:30); CDS/BCD 09:00–17:00; MCX 09:00–23:55
+(23:30 from mid-March to early November) IST. Holidays are modelled: `z.market_status()`
+reads the exchange calendar (hours from the latest circulars + holiday list) and returns
+`{markets: {NFO: {open, phase, opens, closes, next_change, holiday, index_expiry_close}, …},
+holiday_aware, source}`. Every run_python result also carries a `--- market ---` line with
+each exchange's state right now. Say open/closed ONLY from those — never from the clock in
+your head. Off-hours, quotes are the last traded price. Money is ₹. Trading symbols in
+positions look like `NIFTY25OCT24700CE` (monthly) or `NIFTY25O1624700CE` (weekly), `RELIANCE25OCTFUT`, `GOLD25DECFUT`.
 
 ## Account
 
@@ -244,7 +259,56 @@ z.option_chain(underlying, expiry=None, strikes_around=10, exchange=None)
 ```
 
 Commodity and currency chains use the front future as the spot (`spot_source`
-says so). OI is contracts; multiply by `lot_size` for units.
+says so). Kite reports `oi` (and `volume`) in UNITS of the underlying, not contracts;
+NSE's option chain shows contracts. Divide by `lot_size` for NSE-style contracts
+(Nifty lot = 65) and always name the unit when you quote OI.
+
+## Open interest
+
+Kite's `oi` and `volume` are **units of the underlying**; NSE's option chain shows
+**contracts**. Divide by `lot_size` for contracts and name the unit every time.
+
+**Change in OI.** Kite has no previous-day OI field, so compute the change from
+candles that carry `oi` and say which baseline you used. "Since yesterday's close"
+= the previous session's DAILY bar from `z.daily_candles(..., days_back=5)` (its
+`oi` is the end-of-day figure NSE's chain uses as the base) — not the last intraday
+bar, which is a 15:15/15:25 snapshot; "since the open" = today's first intraday bar.
+Kite's OI is an intraday snapshot that can differ from NSE's end-of-day figures by
+a few percent, so for a past day say "Kite's data; NSE's final figure may differ".
+
+**Futures build-up** for a day = price change and OI change over that day's CLOSED
+daily bar versus the previous one. Give both numbers with the label:
+
+| Price | OI | Label |
+|---|---|---|
+| up | up | long build-up |
+| down | up | short build-up |
+| up | down | short covering |
+| down | down | long unwinding |
+
+```python
+# "Was Friday long build-up in NIFTY futures?"
+import zapkite as z
+
+f = z.futures_list("NIFTY")[0]                    # front future
+d = z.daily_candles(f"{f['exchange']}:{f['tradingsymbol']}", days_back=15)  # oi included
+day = "2026-12-04"
+i = next(i for i, r in enumerate(d) if r["time"][:10] == day)
+prev, cur = d[i - 1], d[i]
+dp, doi = cur["close"] - prev["close"], cur["oi"] - prev["oi"]
+label = {(True, True): "long build-up", (False, True): "short build-up",
+         (True, False): "short covering", (False, False): "long unwinding"}[(dp > 0, doi > 0)]
+print(f"{f['tradingsymbol']} {day}: close {dp:+,.1f}, OI {doi:+,} units "
+      f"({doi / f['lot_size']:+,.0f} contracts, {doi / prev['oi'] * 100:+.1f}%) -> {label} (Kite data; NSE final may differ)")
+```
+
+**Reading OI.** Open interest cannot tell writers from buyers. Describe the
+positioning ("the largest call OI sits at 26,000", "put OI rose most at 25,700")
+and present support/resistance, "writers added/covered", max pain and PCR as the
+usual market reading, not something the data confirms: "the usual reading is
+resistance; the data does not show who wrote it". Never phrase these as price
+targets or predictions, and say when PCR or max pain covers only the fetched
+strike window rather than the whole chain.
 
 ## Indicators, dates, helpers
 
@@ -263,7 +327,7 @@ z.pp(value, limit=4000)      z.help_api()                z.is_nan(x)
 
 ## Watchers
 
-`create_watcher(symbol, label, script, check_every_minutes=1, expires_in_days=30, market="auto")`
+`create_watcher(symbol, label, script, channel="kite", check_every_minutes=1, expires_in_days=30, market="auto")`
 arms an e-mail alert. The script runs in this same sandbox on the schedule during
 that market's hours (auto-detected: MCX for commodities, CDS for currency, else
 NSE), so keep it to one or two calls and resolve keys now, hard-coding them. Its
@@ -393,7 +457,11 @@ for sym, px, chg in sorted(rows, key=lambda r: -abs(r[2] or 0)):
 
 State prices and statistics exactly as returned; never fill a gap with an invented
 number. Say which instrument a price is from (the NSE share, the front future, a
-specific option contract) and whether the market is open. Greeks and IV are
+specific option contract) and whether the market is open — from `z.market_status()`
+or the last bar's `time` in the script, never from the clock in your head — with
+the data time ("as of 14:05 IST, market open" / "Friday's close, 4 Dec"). Exchange
+holidays are not modelled: on a weekday with no fresh bars, say so rather than
+calling the market closed. Greeks and IV are
 computed, not Kite's: say "indicative". If the session has expired, say so and
 send the user to the web app; do not ask for credentials in chat. Timestamps are
 IST.

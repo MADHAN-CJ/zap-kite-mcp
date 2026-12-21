@@ -53,9 +53,20 @@ npm run mcp                     # Python server: migrates the database, serves h
 `npm run mcp` is `uv run --directory mcp zap-kite-mcp`; the Python project lives in `mcp/`
 with its own `pyproject.toml` and `uv.lock`.
 
-Give the model [`mcp/SKILL.md`](mcp/SKILL.md): it is the document that teaches it how to write
-scripts against `zapkite` (one composed script per question, return shapes, Kite quirks,
-watcher contract). The tool description carries only a short reference.
+One endpoint serves several data sources ("channels"): `kite` (the user's Zerodha account and
+live market data, needs a Zerodha login) and, when `SLASH_API_URL` is set, `nse` (NSE market
+data, 15 minutes delayed, no login). The tool list is the same for every user:
+`list_data_channels` reports which sources the signed-in user can run right now,
+`get_data_source_guide(channel, topic)` returns that source's guide and function reference,
+and `run_python(code, channel)` / `create_watcher(..., channel)` run against it. A missing or
+unknown `channel` is answered with the user's real sources. Channels are declared in
+`mcp/src/zap_kite_mcp/channels.py`.
+
+The guides are [`mcp/SKILL.md`](mcp/SKILL.md) (`kite`) and [`mcp/SKILL-NSE.md`](mcp/SKILL-NSE.md)
+(`nse`): they teach the model how to write scripts against each library (one composed script
+per question, return shapes, quirks, watcher contract). The server returns them through
+`get_data_source_guide`, so hosts without a skill mechanism get the same text; the tool
+descriptions carry only the rules.
 
 Set `DEV_LOGIN_EMAIL` and `DEV_LOGIN_CODE` in `.env` to sign in without email while
 developing. Open the web app, sign in, click "Log in to Zerodha". Add the MCP to claude.ai as a
