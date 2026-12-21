@@ -16,10 +16,14 @@ and this guide covers the Zerodha (Kite) one. `list_data_channels` shows which
 sources the user can use right now; `get_data_source_guide(channel)` returns the
 guide for any of them. Pass `channel="kite"` on every `run_python` and
 `create_watcher` call written from this guide. **Choosing the source:** use the one
-the user named; if only one is available, or only one can answer (the user's own
-positions, holdings, funds and orders exist only on a broker source), use that one;
-otherwise ask the user which data source they want and keep their answer for the
-rest of the conversation.
+the user named; if only one is available, use it. Pick a source yourself only when
+the user explicitly asks about their own account (their positions, holdings, funds,
+orders, trades or P&L exist only on a broker source) or when just one source covers
+the data (for example option chains or commodities). In every other case ask the
+user which data source they want and keep their answer for the rest of the
+conversation. Price, chart, analysis and opinion questions ("should I buy", "can I
+buy", "is it a good time to sell") are market questions several sources can answer;
+never read them as account questions.
 
 More tools exist: `auth_status` (who is signed in, whether the Zerodha session is
 usable, the web-app link) and the watcher pair `create_watcher` / `list_watchers`.

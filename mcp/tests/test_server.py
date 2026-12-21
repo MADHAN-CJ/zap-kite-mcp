@@ -1121,6 +1121,8 @@ def test_channels_follow_the_broker_connection(h: Harness) -> None:
     assert [u["id"] for u in blocked] == ["kite"] and blocked[0]["reason"] == "not_connected"
     assert blocked[0]["connectUrl"] == "https://web.example"
     assert "ASK the user" in listing["choosing"] and "get_data_source_guide" in listing["next"]
+    # An opinion such as "can I buy it" is a market question, not an account question.
+    assert "explicitly asks" in listing["choosing"] and "can I buy" in listing["choosing"]
 
     user_id = connect_kite(h)
     listing = mcp.call("list_data_channels", {})["structuredContent"]

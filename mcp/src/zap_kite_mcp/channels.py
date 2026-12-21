@@ -79,10 +79,15 @@ NSE = Channel(
 ALL: tuple[Channel, ...] = (KITE, NSE)
 
 CHOOSING = (
-    "Which source to use: if the user named one, use it. If only one channel is listed, or "
-    "only one can answer (account questions need a channel with accountData), use that one. "
-    "Otherwise ASK the user which data source they want before running anything, and keep "
-    "their answer for the rest of the conversation."
+    "Which source to use: if the user named one, use it. If only one channel is listed, use "
+    "it. Use a channel with accountData without asking ONLY when the user explicitly asks "
+    "about their own account (their positions, holdings, funds, orders, trades or P&L), and "
+    "use the single channel that covers the data when only one does (for example option "
+    "chains or commodities). In every other case, ASK the user which data source they want "
+    "before running anything, and keep their answer for the rest of the conversation. Price, "
+    "chart, analysis and opinion questions, including 'should I buy', 'can I buy' or 'is it "
+    "a good time to sell', are market questions that several sources can answer: never treat "
+    "them as account questions."
 )
 
 
