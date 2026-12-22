@@ -1,10 +1,11 @@
-# Submission preparation: /markets 0.2.0
+# Submission preparation: /markets 0.1.0
 
 Status: local package checks pass; public submission is incomplete.
 
 ## Listing and package
 
-- Identity and version preserved: slash-markets 0.2.0, display name /markets.
+- Identity preserved: slash-markets, display name /markets. First public submission
+  version set to 0.1.0 at the creator's request.
 - Existing publisher: Certus Innovations Private Limited. The creator confirmed
   Certus as publisher; verified identity selection must still be checked in Platform.
 - Category: Finance. Subtitle: Indian market analysis (22 characters).

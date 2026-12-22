@@ -1,6 +1,6 @@
 {
   "name": "slash-markets",
-  "version": "0.2.0",
+  "version": "0.1.0",
   "description": "Analyse Indian markets and your Zerodha account with server-side Python, compact answers, and scheduled email watchers. Choose the data source per question: your connected Zerodha account (live) or NSE market data (15 minutes delayed, no broker login). Broker access is read-only; analysis can modify persistent workspace files.",
   "author": {
     "name": "Certus Innovations Private Limited",
