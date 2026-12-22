@@ -40,10 +40,14 @@ Status: local package checks pass; public submission is incomplete.
   PostgreSQL test database is unavailable. No production deployment was performed.
 - All eight review cases: Not run. Authenticated development-host execution is
   needed; local package tests do not substitute for those cases.
-- Website, support, privacy and terms URLs are present. Public reachability and
-  page content could not be verified: web retrieval failed and local DNS/network
-  access is restricted. Local policy/support source exists, but that does not
-  establish what is currently published.
+- Website, support, privacy and terms URLs: opened successfully in a Brave
+  private window on 22 December 2026. Website identifies the product and Certus;
+  support provides contact details; privacy identifies collection, sharing,
+  retention and deletion; terms describe service scope, operator and free early
+  access. Public content is verified, not legal compliance or every policy claim.
+  Terms still require a Zerodha account for all users and describe watchers as
+  pausing with that session; reconcile this with broker-independent NSE access
+  before the final submission. No legal wording or live pages were changed.
 - Production MCP reachability, OAuth discovery, actual tools/list annotations,
   source availability and end-to-end authentication remain unverified.
 - Local demo reviewed: Screen Recording 2026-12-22 at 12.43.57 PM.mov
@@ -52,18 +56,23 @@ Status: local package checks pass; public submission is incomplete.
   explanation at 69-77s. This supports a short demo, not completion of every
   declared review case or verification of underlying tool arguments.
 - Supplied hosted recording: https://drive.google.com/file/d/1IOi7GLr8eYUBSo9DEYY-hhgbhnHw3aMV/view
-  Drive metadata matches the recording filename and reports a shared file, but
-  full permissions are unavailable. Web retrieval showed only a sign-in label;
-  browser playback verification was blocked by an unavailable browser route.
-  The creator subsequently confirmed that it plays after being asked to test
-  in a private/incognito window. This is creator-confirmed playback, not an
-  independent anonymous playback check by the assistant. The supplied URL is
-  now set in review.demo_recording_url in both manifests and the rebuilt ZIP.
-- Reviewer access requires a dedicated sample account. The documented sign-in
-  uses emailed codes: prepare an account for mcp-review@theaicompany.org and enable
-  the data/session access needed for the cases. An active daily Zerodha session
-  may expire during review; ensure the reviewer can renew it without access to
-  your own mailbox, phone or personal brokerage account. This access is unverified.
+  Independently opened the Drive viewer in Brave Private without Google sign-in
+  on 22 December 2026. The video rendered and advanced to 0:04 of 1:18. This
+  confirms anonymous hosted playback in addition to the prior local content
+  review. The URL is set in both manifests and the rebuilt ZIP.
+- Reviewer access: creator reports a dedicated review account with a fixed
+  sign-in code and an already-connected Kite session. The creator will maintain
+  that broker connection. Record the actual credentials only in secure Platform
+  reviewer-access fields, alongside the OAuth sign-in steps. Account provisioning
+  is creator-confirmed. A fresh private window was opened at the Slash sign-in
+  form; the creator completed sign-in while confirmation was pending. Subsequent
+  web-chat output confirmed the dedicated review account and active Kite session,
+  expiring at 06:00 IST on 23 December 2026. The web app reported an INFY quote
+  timestamped 13:24:44 IST. Its response remained in a loading state until stopped,
+  revealing a partial answer. This is web-app access evidence only; the fixed-code
+  login was not independently entered by the assistant, and MCP OAuth linking,
+  tools/list and the eight exact host review cases remain unverified. Keep the
+  Kite session and required access available throughout review and re-reviews.
 - Store reviewer login details only in secure Platform fields, never in the ZIP.
 - Domain/developer verification, scans and authorized legal attestations remain
   Platform tasks. No upload, review submission, or publication has occurred.
