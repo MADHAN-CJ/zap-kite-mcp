@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import logging
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict
@@ -16,6 +17,7 @@ import httpx
 import uvicorn
 from dotenv import load_dotenv
 from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.provider import ProviderTokenVerifier
 from mcp.server.auth.routes import build_metadata, cors_middleware
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.mcpserver import Context, MCPServer
@@ -36,37 +38,69 @@ from starlette.responses import (
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from zapkite.schema import reference
+from slashnse.schema import reference as nse_reference
 
 from . import pages
-from .broker import Broker, Creds
+from .broker import Broker
+from .channels import (
+    ChannelList,
+    Channels,
+    UnknownChannel,
+    UnknownTopic,
+    broker_message,
+    steering_hint,
+)
 from .config import SCOPE, ConfigError, Settings, load_settings
 from .db import Database
 from .gateway import Gateway, RunTokens
 from .identity import Identity, IdentityError
 from .mail import Mailer
+from .nse_gateway import NseGateway
 from .oauth import ALL_SCOPES, LoginExpired, OAuthProvider
 from .runner import Runner
+from .sessions import MarketSessions
 from .watchers import BROKER_REASONS, Watchers
 
 log = logging.getLogger("zap_kite_mcp")
 
-RULES = """Run a Python 3 script in the /markets sandbox and return what it prints. Use it for ANY question about the user's Zerodha account (positions, holdings, funds, today's orders and trades, mutual funds, GTTs) or Indian market data (prices, depth, candles, option chains, expiries, instrument lookup) across NSE/BSE stocks and indices, NFO/BFO index and stock F&O, MCX commodities and CDS/BCD currency.
+INSTRUCTIONS = (
+    "/markets serves several Indian market data sources (channels) from one endpoint. Call "
+    "list_data_channels to see which ones this user can use, read get_data_source_guide(channel) "
+    "once, then answer by writing Python and running it with run_python(code, channel). If the "
+    "user has not said which source to use and more than one could answer, ask them first. "
+    "Print only compact results."
+)
+
+RUN_PYTHON_DESCRIPTION = """Run a Python 3 script in the /markets sandbox against ONE data source (`channel`) and return what it prints. Use it for any question about Indian markets or the user's broker account.
+
+BEFORE THE FIRST CALL
+- Call list_data_channels to see which data sources this user can use, then get_data_source_guide(channel) for the one you will use. The guide holds the library's functions, identifiers, limits and worked examples; scripts written without it usually fail. Reading it once per channel per conversation is enough.
+- Choosing the channel: if the user named a data source, use it. If only one channel is available, use it. Pick a channel yourself ONLY when the user explicitly asks about their own account (their positions, holdings, funds, orders, trades, P&L: these need a channel with account data) or when just one channel covers the data asked for (for example option chains or commodities). In every other case ASK the user which data source they want before running anything, and keep their answer for the rest of the conversation. Price, chart, analysis and opinion questions ("should I buy", "can I buy", "is it a good time to sell") are market questions that several sources can answer; never read them as account questions.
 
 HOW TO USE
-- Write a COMPLETE script that does `import zapkite as z`. It is pre-installed and read-only; the user's Kite session is already wired in through a local gateway, so never ask for, print or hard-code credentials. Standard library only (json, statistics, math, datetime, csv, sqlite3, collections); pandas/numpy are NOT installed.
-- Do the computation IN the script and print ONLY the compact result (a small dict via json.dumps, or a few lines). NEVER print raw candle lists, full chains or whole holdings; every printed byte lands in your context. Aggregate, filter, round.
-- Scripts can create, overwrite, or delete files in the signed-in user's persistent workspace. Files persist between calls; reuse saved data when useful. This tool changes workspace state even though access to Zerodha is read-only. Overwritten or deleted files may not be recoverable.
-- Access is limited to the connected user's allowed Kite read endpoints and isolated workspace; arbitrary network destinations are unavailable. Watcher creation and email scheduling use the separate create_watcher tool.
-- One question may need several scripts; call this tool once per script and compose the answer yourself.
-- A failing script returns its traceback as an error. Fix the code and retry; if it keeps failing, tell the user plainly what could not be done.
-- Errors explain themselves: TokenExpired means the user must log in to Zerodha again in the /markets app (sessions end every morning around 06:00 IST; call auth_status for the link). DataPlanMissing means the Kite Connect app lacks the market-data plan. CallBudgetExceeded means fetch less (batch quote keys, fewer strikes, wider intervals). RateLimited means Kite throttled the shared app key; wait a few seconds.
-- IDS: quote keys are "EXCHANGE:TRADINGSYMBOL" ("NSE:INFY", "NFO:NIFTY25OCT24700CE", "MCX:GOLD25DECFUT"); z.resolve_symbol("TCS" | "NIFTY" | "GOLD" | "USDINR") picks the instrument to quote or chart (stock → NSE share, index → spot index, commodity/currency → nearest future). Option underlyings are plain names (NIFTY, BANKNIFTY, FINNIFTY, SENSEX, RELIANCE, GOLD, CRUDEOIL, USDINR). Candle intervals: 1, 3, 5, 10, 15, 30, 60 minutes or day.
-- Kite has NO option-chain or greeks API: z.option_chain derives the chain from the instrument dump plus ONE batched quote and computes Black-76 IV/greeks (indicative). Expired option contracts are not available; z.continuous_futures gives rolling futures history.
-- Hours (Mon–Fri): NSE/BSE/NFO/BFO 09:15–15:30, CDS/BCD 09:00–17:00, MCX 09:00–23:30 IST; check z.market_status(). Off-hours, quotes are the last traded price. Money is ₹.
-- The library cannot place, modify or cancel orders. If asked to trade, say so; the user trades in Kite.
+- `channel` is required. A run mounts only that channel's library ({libraries}); the others are not importable in the same run. Access is wired in through a local gateway, so never ask for, print or hard-code credentials. Standard library only (json, statistics, math, datetime, csv, sqlite3, collections); pandas/numpy are NOT installed.
+- Write a COMPLETE script, do the computation IN it and print ONLY the compact result (a small dict via json.dumps, or a few lines). NEVER print raw candle lists, full chains or whole holdings; every printed byte lands in your context. Aggregate, filter, round.
+- Scripts can create, overwrite or delete files in the signed-in user's persistent workspace. Files persist between calls; overwritten or deleted files may not be recoverable. Arbitrary network destinations are unavailable.
+- One question may need several scripts; call this tool once per script and compose the answer yourself. A failing script returns its traceback as an error: fix the code and retry; if it keeps failing, tell the user plainly what could not be done.
+- Nothing here can place, modify or cancel orders. If asked to trade, say so; the user trades with their broker.
+"""
 
-zapkite REFERENCE (exact signatures; z.<name>):
+LIST_CHANNELS_DESCRIPTION = """\
+The data sources (channels) the signed-in user can use right now, and the ones that need a
+login first. Call it before the first run_python of a conversation, and again whenever
+run_python reports an unknown or unavailable channel. Each channel gives its id (pass it as
+`channel`), what it covers, whether it holds the user's own account data and how fresh its
+prices are. If the user has not said which source to use and more than one listed channel
+could answer, ask the user; do not pick silently.\
+"""
+
+GUIDE_DESCRIPTION = """\
+The guide for one data source: how to write scripts for it, its identifiers, limits, errors,
+worked examples and the exact function reference of its Python library. Call it once per
+channel before the first run_python on that channel, and again when a script fails on a
+function name or argument. Leave `topic` empty for the whole guide; pass a word from one of
+the guide's section headings (for example "errors", "options", "watchers") or "reference"
+(function signatures only) to get just that part.\
 """
 
 AUTH_STATUS_DESCRIPTION = """\
@@ -80,13 +114,19 @@ credentials into this chat.\
 
 CREATE_WATCHER_DESCRIPTION = """\
 Create a market watcher: a background check that runs a Python script on a schedule during
-that market's hours (NSE/BSE/NFO/BFO 09:15–15:30, CDS 09:00–17:00, MCX 09:00–23:30 IST,
-Mon–Fri) with the user's Kite data, and EMAILS the user when its condition BECOMES true.
-`market` is auto-detected from the script (MCX for commodities, CDS for currency, else NSE);
-pass NSE, BSE, NFO, BFO, MCX, CDS or BCD to override. Use it when the user asks to be alerted,
-notified or watched about a market condition (price level, indicator cross, OI change).
+that market's hours (NSE/BSE 09:15–15:30, NFO/BFO 09:15–15:45, CDS 09:00–17:00, MCX
+09:00–23:55 IST, Mon–Fri, exchange holidays skipped) and EMAILS the user when its condition
+BECOMES true. Use it when the user asks to be alerted, notified or watched about a market
+condition (price level, indicator cross, OI change).
 
-`script` runs in the same sandbox as run_python (`import zapkite as z`) once every
+`channel` is the data source the script runs against, chosen exactly as for run_python (ask
+the user when they have not said and more than one source could answer). A watcher on a
+delayed source reacts that much later; say so. A watcher on the broker source pauses when the
+broker session expires and resumes by itself after the next login; other sources keep running.
+`market` is auto-detected from the script (MCX for commodities, CDS for currency, NFO for
+options/futures, else NSE); pass NSE, BSE, NFO, BFO, MCX, CDS or BCD to override.
+
+`script` runs in the same sandbox as run_python with that channel's library, once every
 `check_every_minutes`, so KEEP IT CHEAP: one or two API calls, no loops over option chains.
 Resolve keys ONCE now and hard-code them in the script. Its LAST printed line MUST be exactly
 one JSON object: {"met": <bool>, "value": <current number, optional>, "detail": "<short note, optional>"}
@@ -97,8 +137,7 @@ the script and retry.
 Alert semantics (explain to the user): the first check is a BASELINE and never alerts; a
 condition already true at creation must become false and then true again. One email per
 not-met→met transition with a minimum gap between alerts; the watcher expires after
-`expires_in_days`. When the user's Zerodha session expires, watchers pause and resume by
-themselves after the next login.
+`expires_in_days`.
 
 You canNOT modify, pause, resume or cancel watchers; the user does that on the watchers page.
 ALWAYS show the user the returned pageUrl after creating one.\
@@ -117,6 +156,27 @@ it to label which account is connected; prefer auth_status for anything about th
 
 NOT_SIGNED_IN = "Not signed in. Reconnect the /markets connector in your AI assistant."
 
+NSE_RULES = """Run a Python 3 script in the /markets NSE data sandbox and return what it prints. Use it for ANY Indian market data question this server covers: NSE stocks (all series), NSE indices (NIFTY 50, NIFTY BANK, FINNIFTY, sectoral...) and NFO index/stock FUTURES: latest prices, today's OHLC and change vs NSE's official previous close, intraday candles (1-60 min), daily candles with NSE's official closes and futures settlement prices, continuous front-month futures, instrument lookup, market status and holidays. Data is 15 MINUTES DELAYED. There is NO broker account here (no positions, holdings, funds, orders) and NO options, depth, BSE or MCX.
+
+HOW TO USE
+- Write a COMPLETE script that does `import slashnse as n`. It is pre-installed and read-only; data access is wired in through a local gateway, so never ask for, print or hard-code credentials. Standard library only (json, statistics, math, datetime, csv, sqlite3, collections); pandas/numpy are NOT installed.
+- Do the computation IN the script and print ONLY the compact result (a small dict via json.dumps, or a few lines). NEVER print raw candle lists; every printed byte lands in your context. Aggregate, filter, round.
+- Scripts can create, overwrite, or delete files in the signed-in user's persistent workspace. Files persist between calls. Arbitrary network destinations are unavailable.
+- One question may need several scripts; call this tool once per script and compose the answer yourself. A failing script returns its traceback as an error: fix the code and retry; if it keeps failing, tell the user plainly what could not be done.
+- Each script has a budget of about 40 data requests (CallBudgetExceeded): pass many instruments to ONE n.ltp([...]) / n.ohlc([...]) call (200 per request) instead of looping.
+- REFS: "NSE:RELIANCE", "RELIANCE", "NIFTY" / "BANKNIFTY" / "FINNIFTY" / "MIDCPNIFTY" / "NIFTYNXT50" (index aliases), "NSE_IDX:NIFTY 50", a futures trade symbol "NIFTY29DEC26FUT", an ISIN. Unknown refs raise InstrumentNotFound (single calls) or are listed in n.meta()["missing"] (batch calls); try n.search_instruments(q). Futures: n.futures_list("NIFTY")[0] is the front month; n.continuous_futures("NIFTY") for history across expiries.
+- ACCURACY: daily rows carry source "official" (NSE's end-of-day file) or "computed" (from the minute feed, normally today, partial=True until the day's last bar). NSE's official close is NOT the last trade (closing auction / VWAP rules), so quote official closes from daily rows or ohlc()["official_close"]; ohlc() change/change_pct are against NSE's official previous close. Candle times are IST bar OPEN times.
+- Hours: NSE cash and indices 09:15-15:30 IST (closing auction to 15:40, post-close to 16:00), NFO futures 09:15-15:45, Mon-Fri except holidays; check n.market_status(). Money is ₹. Always tell the user prices are 15 minutes delayed and give n.meta()["data_as_of"] when timing matters.
+- Nothing here can place orders.
+
+slashnse REFERENCE (exact signatures; n.<name>):
+"""
+
+NSE_AUTH_STATUS_DESCRIPTION = """\
+Who is signed in to /markets. The NSE data tools need no broker login; call this when
+run_python reports a sign-in problem or the user asks which account is connected.\
+"""
+
 
 @dataclass
 class App:
@@ -127,11 +187,15 @@ class App:
     broker: Broker
     tokens: RunTokens
     gateway: Gateway
+    nse_gateway: NseGateway
     runner: Runner
     watchers: Watchers
     provider: OAuthProvider
+    sessions: MarketSessions
+    channels: Channels
 
     def close(self) -> None:
+        self.sessions.close()
         self.db.close()
 
 
@@ -141,6 +205,7 @@ def build_app(
     kite_transport: httpx.AsyncBaseTransport | None = None,
     mail_client: httpx.Client | None = None,
     cimd_transport: httpx.AsyncBaseTransport | None = None,
+    slash_api_transport: httpx.AsyncBaseTransport | None = None,
 ) -> App:
     db = Database(settings.database_url)
     db.migrate()
@@ -156,20 +221,45 @@ def build_app(
         if broker.mark_token_expired(user_id) and watchers_ref:
             watchers_ref[0].pause_for_broker(user_id, BROKER_REASONS["token_expired"])
 
-    gateway = Gateway(settings, broker, tokens, on_token_expired, transport=kite_transport)
-    watchers = Watchers(settings, db, broker, runner, mailer, identity)
+    sessions = MarketSessions(settings, transport=slash_api_transport)
+    gateway = Gateway(
+        settings, broker, tokens, on_token_expired, transport=kite_transport, sessions=sessions.snapshot
+    )
+    nse_gateway = NseGateway(settings, tokens, transport=slash_api_transport)
+    channels = Channels(settings, broker)
+    watchers = Watchers(settings, db, broker, runner, mailer, identity, channels, sessions=sessions)
     watchers_ref.append(watchers)
     cimd_http = httpx.AsyncClient(transport=cimd_transport) if cimd_transport else None
     provider = OAuthProvider(settings, db, cimd_http)
-    return App(settings, db, mailer, identity, broker, tokens, gateway, runner, watchers, provider)
+    return App(
+        settings,
+        db,
+        mailer,
+        identity,
+        broker,
+        tokens,
+        gateway,
+        nse_gateway,
+        runner,
+        watchers,
+        provider,
+        sessions,
+        channels,
+    )
 
 
-def broker_message(reason: str, app_url: str) -> str:
-    return {
-        "not_connected": f"Zerodha is not connected to this /markets account yet. Open {app_url} and log in to Zerodha, then try again.",
-        "token_expired": f"The Zerodha session has expired (Kite sessions end every morning). Open {app_url} and log in to Zerodha again, then try again.",
-        "disconnected": f"Zerodha was disconnected from this /markets account. Open {app_url} and log in to Zerodha again, then try again.",
-    }[reason]
+MARKET_SECTION = "--- market ---"
+
+
+def with_market_stamp(text: str, stamp: dict[str, Any]) -> str:
+    """Insert the exchange calendar ("NFO": "open until 15:45", …) between the head line and
+    the stdout section of a run result, so the model (and the app) read open/closed from the
+    exchange calendar instead of guessing from the clock. Before stdout so existing parsers that
+    slice from "--- stdout ---" are unaffected."""
+    marker = "--- stdout ---"
+    block = f"{MARKET_SECTION}\n{json.dumps(stamp, ensure_ascii=False)}\n"
+    i = text.find(marker)
+    return text + "\n" + block.rstrip("\n") if i < 0 else text[:i] + block + text[i:]
 
 
 class Sweeper(threading.Thread):
@@ -220,16 +310,35 @@ class Profile(TypedDict):
 
 OAUTH_SCHEME = {"securitySchemes": [{"type": "oauth2", "scopes": [SCOPE]}]}
 PROFILE_TOOL = "profile"
+CHANNEL_TOOLS = ("run_python", "get_data_source_guide", "create_watcher")
+CHANNEL_ARGUMENT = (
+    "Id of the data source to use, from list_data_channels. Required; if the user has not "
+    "said which source to use and more than one could answer, ask them first."
+)
 
 
 class KiteServer(MCPServer[Any]):
-    """MCPServer whose profile tool publishes the closed object schema ChatGPT requires."""
+    """MCPServer that publishes two schema details the SDK cannot express: the closed object
+    schema ChatGPT requires on the profile tool, and `channel` as a required enum. The tool
+    functions keep `channel` optional so a missing or unknown value is answered with the
+    user's real data sources instead of a bare validation error."""
+
+    channel_ids: tuple[str, ...] = ()
 
     async def list_tools(self) -> list[MCPTool]:
         tools = await super().list_tools()
         for tool in tools:
             if tool.name == PROFILE_TOOL and tool.output_schema is not None:
                 tool.output_schema["additionalProperties"] = False
+            if tool.name in CHANNEL_TOOLS:
+                schema = tool.input_schema
+                schema["properties"]["channel"] = {
+                    "type": "string",
+                    "enum": list(self.channel_ids),
+                    "description": CHANNEL_ARGUMENT,
+                }
+                required = [r for r in schema.get("required", []) if r != "channel"]
+                schema["required"] = [*required, "channel"]
         return tools
 
 
@@ -240,14 +349,14 @@ def _is_openai_host(ctx: Context[Any, Any]) -> bool:
 
 def build_server(app: App) -> KiteServer:
     s = app.settings
-    description = RULES + reference(brief=True)
+    served = app.channels.served()
+    description = RUN_PYTHON_DESCRIPTION.format(
+        libraries=", ".join(f'"{c.id}" → `import {c.library} as {c.alias}`' for c in served)
+    )
 
     server = KiteServer(
         "slash-markets-kite",
-        instructions=(
-            "/markets Kite sandbox: answer Zerodha account and Indian market questions by writing "
-            "Python against `zapkite` and running it with run_python. Print only compact results."
-        ),
+        instructions=INSTRUCTIONS,
         auth_server_provider=app.provider,
         auth=AuthSettings(
             issuer_url=s.public_url,  # type: ignore[arg-type]
@@ -257,8 +366,10 @@ def build_server(app: App) -> KiteServer:
             ),
             required_scopes=[SCOPE],
             validate_token_resource=False,
+            identity_assertion_enabled=s.identity_assertion_enabled,
         ),
     )
+    server.channel_ids = tuple(c.id for c in served)
     run_gate = anyio.Semaphore(s.max_concurrent_runs)
 
     def subject() -> str | None:
@@ -266,10 +377,72 @@ def build_server(app: App) -> KiteServer:
         return access.subject if access and access.subject else None
 
     @server.tool(
+        name="list_data_channels",
+        title="List data sources",
+        description=LIST_CHANNELS_DESCRIPTION,
+        annotations=ToolAnnotations(
+            title="List data sources",
+            read_only_hint=True,
+            destructive_hint=False,
+            open_world_hint=False,
+        ),
+        meta=OAUTH_SCHEME,
+    )
+    async def list_data_channels() -> ChannelList:
+        user_id = subject()
+        if user_id is None:
+            raise ToolError(NOT_SIGNED_IN)
+        return await anyio.to_thread.run_sync(app.channels.listing, user_id)
+
+    @server.tool(
+        name="get_data_source_guide",
+        title="Guide for a data source",
+        description=GUIDE_DESCRIPTION,
+        annotations=ToolAnnotations(
+            title="Guide for a data source",
+            read_only_hint=True,
+            destructive_hint=False,
+            open_world_hint=False,
+        ),
+        meta=OAUTH_SCHEME,
+        structured_output=False,
+    )
+    async def get_data_source_guide(channel: str = "", topic: str = "") -> str:
+        user_id = subject()
+        if user_id is None:
+            raise ToolError(NOT_SIGNED_IN)
+        try:
+            source = app.channels.get(channel)
+        except UnknownChannel:
+            raise ToolError(await unknown_channel(channel, user_id)) from None
+        try:
+            text = app.channels.guide(source, topic)
+        except UnknownTopic:
+            topics = ", ".join(f'"{t}"' for t in app.channels.topics(source))
+            raise ToolError(
+                f'No section of the "{source.id}" guide matches topic {topic!r}. Sections: '
+                f"{topics}. Leave topic empty for the whole guide."
+            ) from None
+        reason = await anyio.to_thread.run_sync(app.channels.blocked, source, user_id)
+        if reason is not None:
+            text += f"\n[This source is not usable yet: {broker_message(reason, s.app_url)}]\n"
+        return text
+
+    async def unknown_channel(channel: str, user_id: str) -> str:
+        summary = await anyio.to_thread.run_sync(app.channels.summary, user_id)
+        asked = f"Unknown channel {channel!r}." if channel.strip() else "`channel` is required."
+        return (
+            f"{asked} {summary} Pass one of these ids as `channel`; if the user has not said "
+            "which data source to use and more than one could answer, ask them first. "
+            "Call get_data_source_guide(channel) before writing the script."
+        )
+
+    @server.tool(
         name="run_python",
-        title="Run Python against Zerodha data",
+        title="Run Python on market data",
         description=description,
         annotations=ToolAnnotations(
+            title="Run Python on market data",
             read_only_hint=False,
             destructive_hint=True,
             idempotent_hint=False,
@@ -278,27 +451,41 @@ def build_server(app: App) -> KiteServer:
         meta=OAUTH_SCHEME,
         structured_output=False,
     )
-    async def run_python(code: str, ctx: Context[Any, Any], timeout_seconds: int = 0) -> str:
-        """code: the complete Python script. timeout_seconds: wall-clock limit (default 60, max 180; hosts with a shorter tool timeout, such as ChatGPT, are capped at about 50 s, so keep scripts cheap)."""
+    async def run_python(
+        code: str, ctx: Context[Any, Any], channel: str = "", timeout_seconds: int = 0
+    ) -> str:
+        """code: the complete Python script. channel: the data source id. timeout_seconds: wall-clock limit (default 60, max 180; hosts with a shorter tool timeout, such as ChatGPT, are capped at about 50 s, so keep scripts cheap)."""
         user_id = subject()
         if user_id is None:
             return NOT_SIGNED_IN
         if not code.strip():
             raise ToolError("Empty script. Pass the complete Python source in `code`.")
-        creds = await anyio.to_thread.run_sync(app.broker.creds, user_id)
-        if not isinstance(creds, Creds):
-            return broker_message(creds, s.app_url)
+        try:
+            source = app.channels.get(channel)
+        except UnknownChannel:
+            raise ToolError(await unknown_channel(channel, user_id)) from None
+        reason = await anyio.to_thread.run_sync(app.channels.blocked, source, user_id)
+        if reason is not None:
+            listing = await anyio.to_thread.run_sync(app.channels.listing, user_id)
+            others = ", ".join(
+                f'"{c["id"]}" ({c["name"]}, {c["timing"]})' for c in listing["channels"]
+            )
+            text = broker_message(reason, s.app_url)
+            return f"{text}\n\nData sources usable right now: {others}." if others else text
         timeout = timeout_seconds or s.script_timeout_s
         if _is_openai_host(ctx):
             timeout = min(timeout, s.script_timeout_openai_s)
         async with run_gate:
-            result = await anyio.to_thread.run_sync(app.runner.run, user_id, code, timeout)
-        text = result.text()
-        after = await anyio.to_thread.run_sync(app.broker.creds, user_id)
-        if not isinstance(after, Creds):
+            result = await anyio.to_thread.run_sync(
+                lambda: app.runner.run(user_id, code, timeout, kind=source.id)
+            )
+        text = with_market_stamp(result.text(), await anyio.to_thread.run_sync(app.sessions.compact))
+        after = await anyio.to_thread.run_sync(app.channels.blocked, source, user_id)
+        if after is not None:
             text += f"\n\n[{broker_message(after, s.app_url)}]"
         if result.exit_code != 0:
-            raise ToolError(text)
+            hint = steering_hint(result.stderr, source, served)
+            raise ToolError(f"{text}\n\n[{hint}]" if hint else text)
         return text
 
     @server.tool(
@@ -306,7 +493,10 @@ def build_server(app: App) -> KiteServer:
         title="Zerodha connection status",
         description=AUTH_STATUS_DESCRIPTION,
         annotations=ToolAnnotations(
-            read_only_hint=True, destructive_hint=False, open_world_hint=False
+            title="Zerodha connection status",
+            read_only_hint=True,
+            destructive_hint=False,
+            open_world_hint=False,
         ),
         meta=OAUTH_SCHEME,
     )
@@ -339,7 +529,10 @@ def build_server(app: App) -> KiteServer:
         title="Signed-in /markets account",
         description=PROFILE_DESCRIPTION,
         annotations=ToolAnnotations(
-            read_only_hint=True, destructive_hint=False, open_world_hint=False
+            title="Signed-in /markets account",
+            read_only_hint=True,
+            destructive_hint=False,
+            open_world_hint=False,
         ),
         meta={**OAUTH_SCHEME, "openai/profile": True},
     )
@@ -356,6 +549,7 @@ def build_server(app: App) -> KiteServer:
         title="Create a market watcher",
         description=CREATE_WATCHER_DESCRIPTION,
         annotations=ToolAnnotations(
+            title="Create a market watcher",
             read_only_hint=False,
             destructive_hint=False,
             idempotent_hint=False,
@@ -370,6 +564,7 @@ def build_server(app: App) -> KiteServer:
         check_every_minutes: int = 1,
         expires_in_days: int = 30,
         market: str = "auto",
+        channel: str = "",
     ) -> WatcherCreated:
         user_id = subject()
         if user_id is None:
@@ -384,6 +579,7 @@ def build_server(app: App) -> KiteServer:
                 check_every_minutes,
                 expires_in_days,
                 market,
+                channel,
             )
         if isinstance(result, str):
             return WatcherCreated(created=False, error=result, watcher=None)
@@ -394,7 +590,10 @@ def build_server(app: App) -> KiteServer:
         title="List market watchers",
         description=LIST_WATCHERS_DESCRIPTION,
         annotations=ToolAnnotations(
-            read_only_hint=True, destructive_hint=False, open_world_hint=False
+            title="List market watchers",
+            read_only_hint=True,
+            destructive_hint=False,
+            open_world_hint=False,
         ),
         meta=OAUTH_SCHEME,
     )
@@ -456,7 +655,7 @@ def build_server(app: App) -> KiteServer:
             pages.email_form(
                 f"{s.public_url}/login/email",
                 "Connect your AI assistant to your /markets account",
-                "Read-only: the assistant can analyse your Zerodha account but can never trade.",
+                "The assistant can analyse your Zerodha account but never places orders; you trade on Kite.",
                 hidden=hidden,
             ),
         )
@@ -469,12 +668,14 @@ def build_server(app: App) -> KiteServer:
             return expired_page()
         hidden = pages.hidden("txn", txn_id)
         try:
-            await anyio.to_thread.run_sync(app.identity.request_otp, email)
+            await anyio.to_thread.run_sync(
+                app.identity.request_otp, email, request.headers.get("user-agent", "")
+            )
         except IdentityError as e:
             body = pages.email_form(
                 f"{s.public_url}/login/email",
                 "Connect your AI assistant to your /markets account",
-                "Read-only: the assistant can analyse your Zerodha account but can never trade.",
+                "The assistant can analyse your Zerodha account but never places orders; you trade on Kite.",
                 pages.error_box(str(e)),
                 hidden,
             )
@@ -506,6 +707,10 @@ def build_server(app: App) -> KiteServer:
     @server.custom_route("/kite/{path:path}", methods=["GET"])
     async def kite_gateway(request: Request) -> Response:
         return await app.gateway.handle(request)
+
+    @server.custom_route("/nse-data/{path:path}", methods=["GET"])
+    async def nse_data_gateway(request: Request) -> Response:
+        return await app.nse_gateway.handle(request)
 
     @server.custom_route("/internal/sweep", methods=["POST"])
     async def internal_sweep(request: Request) -> JSONResponse:
@@ -565,10 +770,127 @@ class _IssOnRedirect:
         await self._app(scope, receive, send_with_iss)
 
 
-def build_asgi(server: KiteServer, s: Settings) -> Starlette:
+class NseAuthStatus(TypedDict):
+    signedIn: bool
+    email: str | None
+    appUrl: str | None
+    message: str | None
+
+
+def build_nse_server(app: App) -> MCPServer[Any]:
+    """The /nse MCP server: same accounts and sandbox, but its run_python runs scripts against
+    slashnse (the NSE data API) and needs no broker session. It is a resource server only;
+    tokens come from the main server's OAuth endpoints."""
+    s = app.settings
+    server: MCPServer[Any] = MCPServer(
+        "slash-markets-nse",
+        instructions=(
+            "/markets NSE data sandbox: answer Indian market data questions (NSE stocks, "
+            "indices, futures; 15 min delayed) by writing Python against `slashnse` and running "
+            "it with run_python. Print only compact results."
+        ),
+        token_verifier=ProviderTokenVerifier(app.provider),
+        auth=AuthSettings(
+            issuer_url=s.public_url,  # type: ignore[arg-type]
+            resource_server_url=s.nse_mcp_url,  # type: ignore[arg-type]
+            required_scopes=[SCOPE],
+            validate_token_resource=False,
+        ),
+    )
+    run_gate = anyio.Semaphore(s.max_concurrent_runs)
+
+    def subject() -> str | None:
+        access = get_access_token()
+        return access.subject if access and access.subject else None
+
+    @server.tool(
+        name="run_python",
+        title="Run Python against NSE market data",
+        description=NSE_RULES + nse_reference(brief=True),
+        annotations=ToolAnnotations(
+            title="Run Python against NSE market data",
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=False,
+            open_world_hint=False,
+        ),
+        meta=OAUTH_SCHEME,
+        structured_output=False,
+    )
+    async def run_python(code: str, ctx: Context[Any, Any], timeout_seconds: int = 0) -> str:
+        """code: the complete Python script. timeout_seconds: wall-clock limit (default 60, max 180; hosts with a shorter tool timeout, such as ChatGPT, are capped at about 50 s, so keep scripts cheap)."""
+        user_id = subject()
+        if user_id is None:
+            return NOT_SIGNED_IN
+        if not code.strip():
+            raise ToolError("Empty script. Pass the complete Python source in `code`.")
+        timeout = timeout_seconds or s.script_timeout_s
+        if _is_openai_host(ctx):
+            timeout = min(timeout, s.script_timeout_openai_s)
+        async with run_gate:
+            result = await anyio.to_thread.run_sync(
+                lambda: app.runner.run(user_id, code, timeout, kind="nse")
+            )
+        text = result.text()
+        if result.exit_code != 0:
+            raise ToolError(text)
+        return text
+
+    @server.tool(
+        name="auth_status",
+        title="/markets sign-in status",
+        description=NSE_AUTH_STATUS_DESCRIPTION,
+        annotations=ToolAnnotations(
+            title="/markets sign-in status",
+            read_only_hint=True,
+            destructive_hint=False,
+            open_world_hint=False,
+        ),
+        meta=OAUTH_SCHEME,
+    )
+    async def auth_status() -> NseAuthStatus:
+        user_id = subject()
+        if user_id is None:
+            return NseAuthStatus(
+                signedIn=False, email=None, appUrl=s.app_url, message=NOT_SIGNED_IN
+            )
+        email = await anyio.to_thread.run_sync(app.identity.email_of, user_id)
+        return NseAuthStatus(signedIn=True, email=email, appUrl=s.app_url, message=None)
+
+    return server
+
+
+def _mount_nse(asgi: Starlette, nse_server: MCPServer[Any], s: Settings) -> None:
+    """Serve the /nse MCP endpoint and its protected-resource metadata from the main app.
+
+    The main app's authentication middleware already verifies bearer tokens with the same
+    provider, so only the routes and the session manager's lifespan are carried over.
+    """
+    nse_asgi = nse_server.streamable_http_app(
+        streamable_http_path="/nse",
+        stateless_http=True,
+        json_response=True,
+        max_request_body_size=512 * 1024,
+        transport_security=transport_security(s),
+        host=s.host,
+    )
+    asgi.router.routes.extend(nse_asgi.router.routes)
+    main_lifespan = asgi.router.lifespan_context
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: Starlette) -> AsyncIterator[Any]:
+        async with main_lifespan(app) as state, nse_server.session_manager.run():
+            yield state
+
+    asgi.router.lifespan_context = lifespan
+
+
+def build_asgi(
+    server: KiteServer, s: Settings, nse_server: MCPServer[Any] | None = None
+) -> Starlette:
     """The Starlette app: the SDK's streamable HTTP + OAuth routes, with the authorization
     server metadata extended for ChatGPT (CIMD, public clients, `iss`, UserInfo) and `iss`
-    added to authorization error redirects."""
+    added to authorization error redirects. With `nse_server`, the /nse MCP endpoint too."""
     asgi = server.streamable_http_app(
         streamable_http_path="/",
         stateless_http=True,
@@ -584,6 +906,7 @@ def build_asgi(server: KiteServer, s: Settings) -> Starlette:
         auth.service_documentation_url,
         auth.client_registration_options or ClientRegistrationOptions(),
         auth.revocation_options or RevocationOptions(),
+        supports_identity_assertion=auth.identity_assertion_enabled,
     )
     metadata = base.model_dump(mode="json", by_alias=True, exclude_none=True)
     metadata.update(
@@ -609,23 +932,28 @@ def build_asgi(server: KiteServer, s: Settings) -> Starlette:
             route.app = cors_middleware(serve_metadata, ["GET", "OPTIONS"])
         elif route.path == "/authorize":
             route.app = _IssOnRedirect(route.app, s.public_url, f"{s.public_url}/login")
+    if nse_server is not None:
+        _mount_nse(asgi, nse_server, s)
     return asgi
 
 
 def serve(app: App) -> None:
     server = build_server(app)
     s = app.settings
+    nse_server = build_nse_server(app) if s.nse_enabled else None
     sweeper = Sweeper(app.watchers, s.sweep_interval_s)
     sweeper.start()
     log.info("zap-kite-mcp on http://%s:%s/  public %s", s.host, s.port, s.mcp_url)
+    if nse_server is not None:
+        log.info("NSE data MCP at %s -> %s", s.nse_mcp_url, s.slash_api_url)
     try:
-        _run_http(server, s)
+        _run_http(server, s, nse_server)
     finally:
         sweeper.stop()
 
 
-def _run_http(server: KiteServer, s: Settings) -> None:
-    uvicorn.run(build_asgi(server, s), host=s.host, port=s.port, log_level="info")
+def _run_http(server: KiteServer, s: Settings, nse_server: MCPServer[Any] | None = None) -> None:
+    uvicorn.run(build_asgi(server, s, nse_server), host=s.host, port=s.port, log_level="info")
 
 
 def _env_file(explicit: str | None) -> str:

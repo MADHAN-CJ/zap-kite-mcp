@@ -2,7 +2,7 @@
 
 import { LogOutIcon, RadarIcon } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { BrandHeader, MarketsLabel } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,8 +12,10 @@ import {
   SessionExpiredError,
   type WatchSummary,
 } from "@/lib/client/api";
+import { prefillFromParams, type TradeForm } from "@/lib/client/kite-publisher";
 import { clearSession, getUser, isLoggedIn } from "@/lib/client/session";
 import { BrokerCard } from "./broker-card";
+import { KiteTradeCard } from "./kite-trade-card";
 import { Login } from "./login";
 import { SiteFooter } from "./site-footer";
 import { WatchCard } from "./watch-card";
@@ -29,6 +31,8 @@ export function Workspace() {
   const [notice, setNotice] = useState<string | null>(null);
   const router = useRouter();
   const params = useSearchParams();
+  const [clicked, setClicked] = useState<TradeForm | null>(null);
+  const prefill = useMemo(() => prefillFromParams(params), [params]);
 
   const signOut = useCallback(() => {
     clearSession();
@@ -113,6 +117,8 @@ export function Workspace() {
 
         <BrokerCard onChanged={setBroker} onError={fail} status={broker} />
 
+        <KiteTradeCard apiKey={broker?.publisherApiKey ?? null} prefill={clicked ?? prefill} />
+
         {MCP_URL ? (
           <p className="text-muted-foreground text-sm">
             Add <MarketsLabel /> to Claude or ChatGPT as a connector with{" "}
@@ -137,14 +143,14 @@ export function Workspace() {
             </p>
           ) : null}
           {live.map((w) => (
-            <WatchCard key={w.id} onChanged={patch} watch={w} />
+            <WatchCard key={w.id} onChanged={patch} onTrade={setClicked} watch={w} />
           ))}
           {done.length > 0 ? (
             <>
               <p className="pt-2 text-muted-foreground text-sm">Finished</p>
               <div className="flex flex-col gap-3 opacity-70">
                 {done.map((w) => (
-                  <WatchCard key={w.id} onChanged={patch} watch={w} />
+                  <WatchCard key={w.id} onChanged={patch} onTrade={setClicked} watch={w} />
                 ))}
               </div>
             </>

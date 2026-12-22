@@ -11,7 +11,7 @@ npm run plugin:openai:test
 npm run plugin:openai:build
 ```
 
-Output: `dist/slash-markets-openai-0.1.0.zip` and its `.zip.sha256` checksum.
+Output: `dist/slash-markets-openai-0.2.0.zip` and its `.zip.sha256` checksum.
 The filename follows the version in the OpenAI manifest. The archive contains:
 
 ```text

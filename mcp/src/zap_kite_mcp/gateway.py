@@ -34,29 +34,32 @@ READ_PATHS = (
     "mf/instruments",
     "gtt/triggers",
 )
+MARKET_STATUS_PATH = "market/status"
 RUN_TOKEN_TTL_S = 300
 UPSTREAM_TIMEOUT_S = 60.0
 
 
 class RunTokens:
-    """Short-lived bearer tokens handed to one script run; each maps to one user."""
+    """Short-lived bearer tokens handed to one script run; each maps to one user and one
+    gateway scope ("kite" or "nse"), so a token minted for one gateway is refused by the other.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._tokens: dict[str, tuple[str, float]] = {}
+        self._tokens: dict[str, tuple[str, float, str]] = {}
 
-    def issue(self, user_id: str, ttl_s: int = RUN_TOKEN_TTL_S) -> str:
+    def issue(self, user_id: str, ttl_s: int = RUN_TOKEN_TTL_S, scope: str = "kite") -> str:
         token = secrets.token_urlsafe(32)
         with self._lock:
             now = time.monotonic()
             self._tokens = {t: v for t, v in self._tokens.items() if v[1] > now}
-            self._tokens[token] = (user_id, now + ttl_s)
+            self._tokens[token] = (user_id, now + ttl_s, scope)
         return token
 
-    def resolve(self, token: str) -> str | None:
+    def resolve(self, token: str, scope: str = "kite") -> str | None:
         with self._lock:
             entry = self._tokens.get(token)
-            if entry is None or entry[1] <= time.monotonic():
+            if entry is None or entry[1] <= time.monotonic() or entry[2] != scope:
                 return None
             return entry[0]
 
@@ -67,6 +70,8 @@ class RunTokens:
 
 def _allowed(path: str) -> bool:
     p = path.strip("/")
+    if p == MARKET_STATUS_PATH:
+        return True  # served by this server (exchange calendar), see Gateway.handle
     return any(p == base or p.startswith(base + "/") for base in READ_PATHS)
 
 
@@ -84,11 +89,13 @@ class Gateway:
         on_token_expired: Callable[[str], None],
         transport: httpx.AsyncBaseTransport | None = None,
         limiter: RateLimiter | None = None,
+        sessions: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self._settings = settings
         self._broker = broker
         self._tokens = tokens
         self._on_token_expired = on_token_expired
+        self._sessions = sessions
         self._limiter = limiter or RateLimiter()
         self._client = httpx.AsyncClient(transport=transport, timeout=UPSTREAM_TIMEOUT_S)
         self.calls = 0
@@ -104,6 +111,13 @@ class Gateway:
         if user_id is None:
             return _kite_error(401, "TokenException", "Run token missing or expired")
         path = request.path_params["path"]
+        if request.method == "GET" and path.strip("/") == MARKET_STATUS_PATH:
+            # exchange calendar (hours from the latest circulars + holidays), served by this
+            # server from slash-api's view — not a Kite endpoint: no Kite session, no rate budget
+            if self._sessions is None:
+                return _kite_error(503, "GeneralException", "market status is not available")
+            snap = await anyio.to_thread.run_sync(self._sessions)
+            return JSONResponse({"status": "success", "data": snap})
         if request.method != "GET" or not _allowed(path):
             return _kite_error(
                 403, "PermissionException", f"{request.method} /{path} is not a read endpoint"

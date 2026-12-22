@@ -19,12 +19,16 @@ PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
-ProtectKernelTunables=true
+# No ProtectKernelTunables and no ReadWritePaths under /proc: both overmount paths inside /proc,
+# and on kernel 6.8 (Ubuntu 24.04) a fresh procfs then cannot be mounted in bwrap's user
+# namespace ("Can't mount proc on /newroot/proc"). The service runs unprivileged, so kernel
+# tunables are not writable by it anyway. See SANDBOX.md.
 ProtectKernelModules=true
 ProtectControlGroups=true
 InaccessiblePaths=-/var/www -/etc/nginx -/etc/letsencrypt -/opt/zap-claude-mcp -/opt/zap-eve-mcp
 ReadWritePaths=/var/lib/zapkiteprod
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# AF_NETLINK: bwrap --unshare-net configures loopback inside the new network namespace.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 LockPersonality=true
 MemoryMax=1G
 CPUQuota=200%

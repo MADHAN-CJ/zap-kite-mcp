@@ -13,7 +13,14 @@ import pytest
 from zap_kite_mcp.config import Settings
 from zap_kite_mcp.gateway import RunTokens
 from zap_kite_mcp.runner import Runner
-from zap_kite_mcp.sandbox import GatewayBridge, Sandbox, SandboxUnavailable, allowed_gateway_target
+from zap_kite_mcp.sandbox import (
+    NSE,
+    GatewayBridge,
+    Sandbox,
+    SandboxUnavailable,
+    _executable_links,
+    allowed_gateway_target,
+)
 
 
 @pytest.fixture
@@ -63,10 +70,75 @@ def test_bridge_binds_identity_and_budget(socket_dir: Path) -> None:
         assert len(calls) == 1
 
 
+@pytest.mark.parametrize(
+    ("path", "ok"),
+    [
+        ("/nse-data/prices/latest?instruments=NSE:TCS", True),
+        ("/nse-data/market/status", True),
+        ("/kite/quote?i=NSE:TCS", False),
+        ("/nse-data/../kite/quote", False),
+        ("/nse-data/%2e%2e/kite/quote", False),
+        ("/nse-data/healthz", False),
+        ("http://evil.example/nse-data/market/status", False),
+    ],
+)
+def test_nse_bridge_targets(path: str, ok: bool) -> None:
+    assert allowed_gateway_target(path, NSE) is ok
+    if ok:
+        assert not allowed_gateway_target(path)  # an NSE target is never a Kite target
+
+
+def test_nse_bridge_forwards_only_nse_reads(socket_dir: Path) -> None:
+    calls: list[httpx.Request] = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json={"data": "synthetic"})
+
+    bridge = GatewayBridge(socket_dir / "nse.sock", "http://localhost:8019", "nse-token", 5, NSE)
+    bridge.client.close()
+    bridge.client = httpx.Client(transport=httpx.MockTransport(upstream))
+    with bridge, httpx.Client(transport=httpx.HTTPTransport(uds=str(bridge.path))) as client:
+        assert client.get("http://gateway/nse-data/market/status").status_code == 200
+        assert client.get("http://gateway/kite/quote?i=NSE:TCS").status_code == 403
+        assert client.get("http://gateway/kite/user/profile").status_code == 403
+    assert [str(c.url) for c in calls] == ["http://localhost:8019/nse-data/market/status"]
+    assert calls[0].headers["authorization"] == "Bearer nse-token"
+    assert calls[0].extensions["timeout"]["read"] == 25
+
+
+def test_nse_runs_mount_only_slashnse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import slashnse
+
+    monkeypatch.setattr("zap_kite_mcp.sandbox.shutil.which", lambda _: "/usr/bin/bwrap")
+    monkeypatch.setattr("zap_kite_mcp.sandbox.sys.platform", "linux")
+    command = Sandbox().command(tmp_path / "ws", tmp_path / "job", {}, (slashnse,))
+    mounts = [command[i + 2] for i, arg in enumerate(command) if arg == "--ro-bind"]
+    assert "/library/slashnse" in mounts and "/library/zapkite" not in mounts
+
+
 def test_missing_sandbox_never_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("zap_kite_mcp.sandbox.shutil.which", lambda _: None)
     with pytest.raises(SandboxUnavailable):
         Sandbox().check_available()
+
+
+def test_executable_links_follow_uv_alias_directory(tmp_path: Path) -> None:
+    # uv: .venv/bin/python -> <alias dir>/bin/python3.12, <alias dir> -> <versioned dir>.
+    real = tmp_path / "cpython-3.12.15-linux-x86_64-gnu"
+    (real / "bin").mkdir(parents=True)
+    (real / "bin" / "python3.12").write_text("")
+    alias = tmp_path / "cpython-3.12-linux-x86_64-gnu"
+    alias.symlink_to("cpython-3.12.15-linux-x86_64-gnu")
+    venv_python = tmp_path / "venv" / "bin" / "python"
+    venv_python.parent.mkdir(parents=True)
+    venv_python.symlink_to(alias / "bin" / "python3.12")
+
+    assert _executable_links(venv_python) == [
+        (venv_python, alias / "bin" / "python3.12"),
+        (alias, real),
+    ]
+    assert _executable_links(real / "bin" / "python3.12") == []
 
 
 def test_workspace_rejects_traversal_and_symlinks(tmp_path: Path) -> None:

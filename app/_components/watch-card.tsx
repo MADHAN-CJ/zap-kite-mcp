@@ -1,6 +1,7 @@
 "use client";
 
-import { RadarIcon } from "lucide-react";
+import { ArrowRightLeftIcon, RadarIcon } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,7 +12,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { mutateWatch, type WatchAction, type WatchSummary } from "@/lib/client/api";
+import { type TradeForm, tradeFormFor, tradePath } from "@/lib/client/kite-publisher";
 import { cn } from "@/lib/utils";
+import { watchSource } from "@/lib/watch-source";
 
 const STATUS_STYLE: Record<string, string> = {
   ARMED: "bg-positive-surface text-positive",
@@ -48,9 +51,11 @@ const when = (iso: string) =>
 export function WatchCard({
   watch,
   onChanged,
+  onTrade,
 }: {
   readonly watch: WatchSummary;
   readonly onChanged: (updated: WatchSummary) => void;
+  readonly onTrade: (form: TradeForm) => void;
 }) {
   const [busy, setBusy] = useState<WatchAction | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -73,6 +78,8 @@ export function WatchCard({
   const alerted = timeAgo(watch.lastAlertAt);
   const reason =
     watch.status === "ERROR" || watch.pausedBy === "broker" ? watch.statusReason : null;
+  const trade = tradeFormFor(watch.symbol, watch.market);
+  const source = watchSource(watch.channel);
 
   return (
     <div className="flex flex-col gap-2 rounded-2xl border bg-card p-4">
@@ -94,6 +101,10 @@ export function WatchCard({
         </span>
       </div>
       <p className="text-muted-foreground">{watch.label}</p>
+      <p className="text-muted-foreground text-sm">
+        Data source: <span className="text-foreground">{source.name}</span>
+        {source.timing ? ` (${source.timing})` : ""}
+      </p>
       {reason ? <p className="text-negative text-sm">{reason}</p> : null}
       <p className="font-mono text-[14px] text-muted-foreground">
         {checked ? `checked ${checked}` : "not checked yet"}
@@ -113,37 +124,51 @@ export function WatchCard({
         </ul>
       ) : null}
       {error ? <p className="text-negative text-sm">{error}</p> : null}
-      {live ? (
-        <div className="flex items-center gap-2">
-          {watch.status === "ARMED" ? (
-            <Button
-              disabled={busy !== null}
-              onClick={() => void act("pause")}
-              size="xs"
-              variant="secondary"
-            >
-              {busy === "pause" ? "Pausing…" : "Pause"}
-            </Button>
-          ) : (
-            <Button
-              disabled={busy !== null}
-              onClick={() => void act("resume")}
-              size="xs"
-              variant="secondary"
-            >
-              {busy === "resume" ? "Resuming…" : "Resume"}
-            </Button>
-          )}
-          <Button
-            disabled={busy !== null}
-            onClick={() => setConfirmCancelOpen(true)}
-            size="xs"
-            variant="destructive"
+      <div className="flex flex-wrap items-center gap-2">
+        <Button asChild size="xs" variant="outline">
+          <Link
+            href={tradePath(trade)}
+            onClick={(e) => {
+              e.preventDefault();
+              onTrade(trade);
+            }}
+            scroll={false}
           >
-            {busy === "cancel" ? "Cancelling…" : "Cancel"}
-          </Button>
-        </div>
-      ) : null}
+            <ArrowRightLeftIcon /> Trade on Kite
+          </Link>
+        </Button>
+        {live ? (
+          <>
+            {watch.status === "ARMED" ? (
+              <Button
+                disabled={busy !== null}
+                onClick={() => void act("pause")}
+                size="xs"
+                variant="secondary"
+              >
+                {busy === "pause" ? "Pausing…" : "Pause"}
+              </Button>
+            ) : (
+              <Button
+                disabled={busy !== null}
+                onClick={() => void act("resume")}
+                size="xs"
+                variant="secondary"
+              >
+                {busy === "resume" ? "Resuming…" : "Resume"}
+              </Button>
+            )}
+            <Button
+              disabled={busy !== null}
+              onClick={() => setConfirmCancelOpen(true)}
+              size="xs"
+              variant="destructive"
+            >
+              {busy === "cancel" ? "Cancelling…" : "Cancel"}
+            </Button>
+          </>
+        ) : null}
+      </div>
 
       <Dialog onOpenChange={setConfirmCancelOpen} open={confirmCancelOpen}>
         <DialogContent>
