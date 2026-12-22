@@ -1,4 +1,4 @@
-"""Build a curated OpenAI ZIP; validate our documented Codex-format contract offline.
+"""Build a curated portable OpenAI ZIP with a synchronized Codex compatibility overlay.
 
 This is a repository validator, not OpenAI's portal validator or an official schema.
 """
@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 # Explicit mapping: never recursively zip the repository or a working directory.
 SOURCES = {
+    'plugin.json': 'plugin-openai/plugin.json',
+    'mcp.json': 'plugin-openai/mcp.json',
     '.codex-plugin/plugin.json': 'plugin-openai/.codex-plugin/plugin.json',
     '.mcp.json': 'plugin-openai/.mcp.json',
     'README.md': 'plugin-openai/README.md',
@@ -23,6 +25,9 @@ SOURCES = {
     'assets/icon.png': 'plugin/icon.png',
     'skills/slash-markets-kite-data/SKILL.md': 'mcp/SKILL.md',
 }
+CATEGORIES = {'Business & Operations', 'Communication', 'Creativity', 'Data & Analytics',
+              'Developer Tools', 'Education & Research', 'Entertainment', 'Finance',
+              'Healthcare', 'Other', 'Productivity', 'Scientific Research', 'Security', 'Travel'}
 
 
 def require(condition, message):
@@ -50,6 +55,16 @@ def only_keys(value, allowed, label):
 def validate(files):
     require(set(files) == set(SOURCES), 'Unexpected or missing archive entries')
     manifest = json.loads(files['.codex-plugin/plugin.json'])
+    portable = json.loads(files['plugin.json'])
+    only_keys(portable, ('$schema', 'name', 'version', 'description', 'author', 'homepage',
+                         'repository', 'license', 'keywords', 'extensions'), 'portable manifest')
+    require(portable.get('$schema') == 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+            'Missing portable manifest schema')
+    expected = {k: v for k, v in manifest.items() if k not in ('skills', 'mcpServers', 'interface')}
+    expected = json.loads(json.dumps(expected))
+    expected['$schema'] = 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json'
+    expected['extensions']['com.openai']['interface'] = manifest['interface']
+    require(portable == expected, 'Portable and compatibility manifests differ')
     only_keys(manifest, ('name', 'version', 'description', 'author', 'homepage', 'repository',
                         'license', 'keywords', 'skills', 'mcpServers', 'interface', 'extensions'),
               'manifest')
@@ -72,6 +87,7 @@ def validate(files):
               'interface')
     for key, limit in limits.items():
         text(ui[key], limit, key)
+    require(ui['category'] in CATEGORIES, 'Unsupported listing category')
     for key in urls:
         text(ui[key], 1024, key)
         https(ui[key])
@@ -79,13 +95,17 @@ def validate(files):
         require(isinstance(ui[key], list) and len(ui[key]) <= count, f'Invalid {key}')
         for item in ui[key]:
             text(item, limit, key)
-    require(len(set(ui['defaultPrompt'])) == len(ui['defaultPrompt']), 'Duplicate prompts')
+    prompts = ui['defaultPrompt']
+    require(all('\n' not in p and '\r' not in p and '@' not in p for p in prompts),
+            'Default prompts must be single-line and have no app mentions')
+    normalized = [' '.join(p.split()) for p in prompts]
+    require(len(set(normalized)) == len(normalized), 'Duplicate prompts')
     for key in ('composerIcon', 'logo'):
         require(ui[key] == './assets/icon.png', f'Invalid {key} path')
     png = files['assets/icon.png']
     require(png[:8] == b'\x89PNG\r\n\x1a\n' and png[12:16] == b'IHDR', 'Invalid PNG')
     width, height = struct.unpack('>II', png[16:24])
-    require(width == height and 48 <= width <= 4096 and len(png) <= 5 * 1024 * 1024,
+    require(width == height and 256 <= width <= 4096 and len(png) <= 5 * 1024 * 1024,
             'Icon dimensions or size outside documented limits')
     skill = files['skills/slash-markets-kite-data/SKILL.md'].decode()
     require(skill.startswith('---\nname: slash-markets-kite-data\ndescription: ')
@@ -101,7 +121,12 @@ def validate(files):
         https(review['demo_recording_url'])
     require(review['commerce'] is False, 'Unexpected commerce declaration')
     text(review['commerce_description'], 4000, 'commerce description')
-    only_keys(extension['publication'], ('release_notes',), 'publication')
+    only_keys(extension['publication'], ('release_notes', 'countries', 'translations'), 'publication')
+    if 'countries' in extension['publication']:
+        countries = extension['publication']['countries']
+        require(isinstance(countries, list) and len(countries) == len(set(countries))
+                and all(isinstance(c, str) and re.fullmatch(r'[A-Z]{2}', c) for c in countries),
+                'Invalid country targeting')
     text(extension['publication']['release_notes'], 4000, 'release notes')
     cases = review['test_cases']
     only_keys(cases, ('positive', 'negative'), 'test cases')
@@ -109,11 +134,15 @@ def validate(files):
         require(len(cases[group]) == count, f'Expected {count} {group} cases')
         for case in cases[group]:
             only_keys(case, ('description', 'prompt', 'tools_triggered', 'expected_behavior'), 'case')
-            for key in ('description', 'prompt', 'expected_behavior'):
+            for key in ('description', 'prompt'):
                 text(case[key], 4000, key)
             if group == 'positive':
+                text(case['expected_behavior'], 4000, 'expected_behavior')
                 text(case['tools_triggered'], 4000, 'tools_triggered')
     mcp = json.loads(files['.mcp.json'])
+    portable_mcp = json.loads(files['mcp.json'])
+    require(portable_mcp == {'$schema': 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
+                             **mcp}, 'Portable and compatibility MCP configs differ')
     only_keys(mcp, ('mcpServers',), 'MCP config')
     require(set(mcp['mcpServers']) == {'slash-markets'}, 'Expected exactly one MCP server')
     server = mcp['mcpServers']['slash-markets']

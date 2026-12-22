@@ -142,6 +142,10 @@ condition already true at creation must become false and then true again. One em
 not-met→met transition with a minimum gap between alerts; the watcher expires after
 `expires_in_days`.
 
+The dry run and scheduled scripts can create, overwrite or delete files in the user's
+persistent workspace, just like run_python. Keep file changes within the user's request;
+overwritten or deleted files may not be recoverable.
+
 You canNOT modify, pause, resume or cancel watchers; the user does that on the watchers page.
 ALWAYS show the user the returned pageUrl after creating one.\
 """
@@ -227,7 +231,12 @@ def build_app(
 
     sessions = MarketSessions(settings, transport=slash_api_transport)
     gateway = Gateway(
-        settings, broker, tokens, on_token_expired, transport=kite_transport, sessions=sessions.snapshot
+        settings,
+        broker,
+        tokens,
+        on_token_expired,
+        transport=kite_transport,
+        sessions=sessions.snapshot,
     )
     nse_gateway = NseGateway(settings, tokens, transport=slash_api_transport)
     channels = Channels(settings, broker)
@@ -520,7 +529,9 @@ def build_server(app: App) -> KiteServer:
             result = await anyio.to_thread.run_sync(
                 lambda: app.runner.run(user_id, code, timeout, kind=source.id)
             )
-        text = with_market_stamp(result.text(), await anyio.to_thread.run_sync(app.sessions.compact))
+        text = with_market_stamp(
+            result.text(), await anyio.to_thread.run_sync(app.sessions.compact)
+        )
         after = await anyio.to_thread.run_sync(app.channels.blocked, source, user_id)
         if after is not None:
             text += f"\n\n[{broker_message(after, s.app_url)}]"
@@ -592,7 +603,7 @@ def build_server(app: App) -> KiteServer:
         annotations=ToolAnnotations(
             title="Create a market watcher",
             read_only_hint=False,
-            destructive_hint=False,
+            destructive_hint=True,
             idempotent_hint=False,
             open_world_hint=True,
         ),

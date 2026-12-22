@@ -1,6 +1,11 @@
 # /markets
 
 Analyse Indian market data and your connected Zerodha account in ChatGPT and Codex.
+The submission ZIP contains portable `plugin.json` and `mcp.json`, plus synchronized
+Codex compatibility files. Build with `npm run plugin:openai:build`; validate with
+`npm run plugin:openai:check` and `npm run plugin:openai:test`. These offline checks
+do not complete live connection checks, reviewer access, or public submission.
+
 The `run_python` tool combines reads and calculations on the /markets server and
 returns only the printed result. Intermediate candles, chains, and account rows can
 stay on the server, keeping complex answers compact.
