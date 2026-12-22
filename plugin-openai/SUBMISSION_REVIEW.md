@@ -4,7 +4,7 @@ Status: local package checks pass; public submission is incomplete.
 
 ## Listing and package
 
-- Identity preserved: slash-markets, display name /markets. First public submission
+- Identity preserved: slash-markets, display name Slash Markets. First public submission
   version set to 0.1.0 at the creator's request.
 - Existing publisher: Certus Innovations Private Limited. The creator confirmed
   Certus as publisher; verified identity selection must still be checked in Platform.
@@ -135,3 +135,17 @@ Confirm these case drafts match the intended workflows before live execution.
 After the demo and live checks, upload the ZIP as a draft only when requested,
 verify imported metadata, configure authentication and secure reviewer access,
 and complete scans/attestations. Submission for review is a separate action.
+
+## Additional non-blocking listing findings
+
+- Replaced the generic public display name `/markets` with the existing brand
+  `Slash Markets` in both package manifests and the packaged README. The stable
+  package identifier remains `slash-markets`; version remains 0.1.0 as requested.
+- Retention/disclosure findings remain open. The deployed privacy-policy source
+  in slash-kite-eve-agent describes PostHog events, email-linked person profiles,
+  AI-generated chat-topic labels, and error reports. Its retention table does
+  not cover those categories or email-delivery metadata. Actual configured
+  retention, deletion and analytics opt-out behavior need creator confirmation.
+- The older policy in zap-kite-mcp still claims no third-party analytics; reconcile
+  the policy copies according to the actual service behavior before deployment.
+  No new retention promises, consent claims or opt-out controls were invented.

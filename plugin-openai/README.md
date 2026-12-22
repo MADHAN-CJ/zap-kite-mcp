@@ -1,4 +1,4 @@
-# /markets
+# Slash Markets
 
 Analyse Indian market data and your connected Zerodha account in ChatGPT and Codex.
 The submission ZIP contains portable `plugin.json` and `mcp.json`, plus synchronized
