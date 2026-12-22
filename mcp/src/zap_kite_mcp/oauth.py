@@ -516,13 +516,42 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         )
 
 
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _is_loopback(uri: str) -> bool:
+    """A native app's own-machine redirect (RFC 8252 §7.3): plain http to a loopback host."""
+    p = urlparse(uri)
+    return p.scheme == "http" and p.hostname in LOOPBACK_HOSTS and "@" not in p.netloc
+
+
+class _DocumentClient(OAuthClientInformationFull):
+    """A client loaded from its metadata document. Desktop apps (Codex, Claude Code) listen on
+    a port picked at run time, so a loopback redirect matches its registered form on any port."""
+
+    def validate_redirect_uri(self, redirect_uri: AnyUrl | None) -> AnyUrl:
+        if redirect_uri is not None and _is_loopback(str(redirect_uri)):
+            asked = urlparse(str(redirect_uri))
+            for registered in self.redirect_uris or []:
+                known = urlparse(str(registered))
+                if (
+                    _is_loopback(str(registered))
+                    and known.hostname == asked.hostname
+                    and known.path == asked.path
+                    and not asked.query
+                    and not asked.fragment
+                ):
+                    return redirect_uri
+        return super().validate_redirect_uri(redirect_uri)
+
+
 def _client_from_document(client_id: str, doc: Any) -> OAuthClientInformationFull | None:
     if not isinstance(doc, dict) or doc.get("client_id") != client_id:
         return None
     uris = doc.get("redirect_uris")
     if not isinstance(uris, list) or not uris or not all(isinstance(u, str) for u in uris):
         return None
-    if any(urlparse(u).scheme != "https" for u in uris):
+    if not all(urlparse(u).scheme == "https" or _is_loopback(u) for u in uris):
         return None
     methods = doc.get("token_endpoint_auth_methods_supported") or [
         doc.get("token_endpoint_auth_method", "none")
@@ -533,7 +562,7 @@ def _client_from_document(client_id: str, doc: Any) -> OAuthClientInformationFul
     if "authorization_code" not in grants:
         return None
     try:
-        return OAuthClientInformationFull(
+        return _DocumentClient(
             client_id=client_id,
             client_secret=None,
             redirect_uris=uris,
@@ -544,7 +573,7 @@ def _client_from_document(client_id: str, doc: Any) -> OAuthClientInformationFul
             client_name=doc.get("client_name") or None,
             client_uri=doc.get("client_uri") or None,
             logo_uri=doc.get("logo_uri") or None,
-            application_type="web",
+            application_type="native" if any(_is_loopback(u) for u in uris) else "web",
         )
     except ValueError:
         return None

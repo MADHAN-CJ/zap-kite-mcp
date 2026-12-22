@@ -42,7 +42,22 @@ async def _cimd_resolver(host: str) -> list[str]:
     return {"internal.example": ["93.184.216.34", "10.0.0.5"]}.get(host, ["93.184.216.34"])
 
 
+CIMD_NATIVE_ID = "https://client.example/oauth/desktop/client.json"
+
+
 def _cimd_documents(request: httpx.Request) -> httpx.Response:
+    if str(request.url) == CIMD_NATIVE_ID:
+        return httpx.Response(
+            200,
+            json={
+                "client_id": CIMD_NATIVE_ID,
+                "client_name": "Desktop host",
+                "application_type": "native",
+                "redirect_uris": ["http://127.0.0.1/callback", "http://localhost/callback"],
+                "token_endpoint_auth_method": "none",
+                "grant_types": ["authorization_code", "refresh_token"],
+            },
+        )
     if str(request.url) not in (CIMD_CLIENT_ID, CIMD_PRIVATE_ID):
         return httpx.Response(404)
     return httpx.Response(
@@ -927,6 +942,42 @@ def test_existing_dcr_clients_may_request_new_scopes(h: Harness) -> None:
         assert tok.status_code == 200, tok.text
         assert "kite:read" in tok.json()["scope"].split()
         assert "run_python" in Mcp(h.base, tok.json()["access_token"]).tools()
+
+
+def test_desktop_client_document_with_loopback_redirect_on_any_port(h: Harness) -> None:
+    web = httpx.Client(base_url=h.base, follow_redirects=False, timeout=10)
+    redirect = "http://127.0.0.1:53124/callback"
+    verifier, challenge = _pkce()
+    auth = _authorize(web, CIMD_NATIVE_ID, redirect, challenge, resource=f"{h.base}/")
+    txn = parse_qs(urlparse(auth.headers["location"]).query)["txn"][0]
+    assert "Requested by <strong>Desktop host</strong> (returns to 127.0.0.1)" in web.get(
+        "/login", params={"txn": txn}
+    ).text
+    q = _login(web, auth)
+    tok = web.post(
+        "/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": q["code"][0],
+            "redirect_uri": redirect,
+            "client_id": CIMD_NATIVE_ID,
+            "code_verifier": verifier,
+        },
+    )
+    assert tok.status_code == 200, tok.text
+    assert "run_python" in Mcp(h.base, tok.json()["access_token"]).tools()
+    # Only the registered loopback hosts and path match; nothing else rides on the exception.
+    for bad in (
+        "http://127.0.0.1:53124/other",
+        "http://evil.example:53124/callback",
+        "http://127.0.0.1.evil.example/callback",
+        "https://evil.example/callback",
+        "http://[::1]:53124/callback",
+    ):
+        assert _authorize(web, CIMD_NATIVE_ID, bad, challenge).status_code == 400, bad
+    # A web client's https redirect still has to match exactly.
+    assert _authorize(web, CIMD_CLIENT_ID, CIMD_REDIRECT + "x", challenge).status_code == 400
+    assert _authorize(web, CIMD_CLIENT_ID, "http://127.0.0.1/cb", challenge).status_code == 400
 
 
 def test_new_tokens_are_bound_to_this_server_and_unbound_ones_still_work(h: Harness) -> None:
