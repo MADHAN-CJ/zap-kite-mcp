@@ -117,14 +117,18 @@ def validate(files):
     only_keys(mcp, ('mcpServers',), 'MCP config')
     require(set(mcp['mcpServers']) == {'slash-markets'}, 'Expected exactly one MCP server')
     server = mcp['mcpServers']['slash-markets']
-    only_keys(server, ('url', 'extensions'), 'MCP server (headers/secrets are forbidden)')
+    only_keys(server, ('type', 'url', 'extensions'), 'MCP server (headers/secrets are forbidden)')
+    require(server.get('type') == 'streamable-http', 'Remote server must declare streamable-http')
     require(server['url'] == 'https://mcp.slash.markets/', 'Wrong production endpoint')
     only_keys(server['extensions'], ('com.openai',), 'MCP extensions')
     only_keys(server['extensions']['com.openai'], ('auth',), 'MCP OpenAI extension')
     auth = server['extensions']['com.openai']['auth']
-    require(auth == {'type': 'oauth', 'client': {'mode': 'cimd'},
+    require(auth == {'type': 'oauth',
+                     'authorizationUrl': 'https://mcp.slash.markets/authorize',
+                     'tokenUrl': 'https://mcp.slash.markets/token',
+                     'client': {'mode': 'cimd'},
                      'baseScopes': ['kite:read', 'openid', 'email']},
-            'Expected OAuth CIMD preference and declared scopes; no credentials')
+            'Expected OAuth endpoints, CIMD preference and declared scopes; no credentials')
     return manifest
 
 

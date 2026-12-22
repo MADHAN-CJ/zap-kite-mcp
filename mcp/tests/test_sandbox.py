@@ -226,6 +226,18 @@ print('isolated')
     assert result.exit_code == 0, result.text()
     result = runner.run("user", "import time;time.sleep(10)", 1)
     assert result.timed_out
+    # A flood of output is cut at the cap while it streams and never fails the run.
+    flood = (
+        "import sys\nfor _ in range(400): sys.stdout.write('x' * 65536)\n"
+        "print('done', file=sys.stderr)"
+    )
+    result = runner.run("user", flood)
+    assert result.exit_code == 0 and result.truncated and not result.timed_out
+    assert result.stdout.startswith("x" * 4096 + "\n[output truncated: 26210304 bytes")
+    assert result.stderr == "done\n"
+    # Output printed before a timeout is still returned.
+    result = runner.run("user", "import time;print('partial', flush=True);time.sleep(10)", 1)
+    assert result.timed_out and result.exit_code == -9 and result.stdout == "partial\n"
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux kernel namespace test")

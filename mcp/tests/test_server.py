@@ -35,13 +35,20 @@ CIMD_CLIENT_ID = "https://client.example/oauth/client.json"
 CIMD_REDIRECT = "https://client.example/cb"
 
 
+CIMD_PRIVATE_ID = "https://internal.example/oauth/client.json"
+
+
+async def _cimd_resolver(host: str) -> list[str]:
+    return {"internal.example": ["93.184.216.34", "10.0.0.5"]}.get(host, ["93.184.216.34"])
+
+
 def _cimd_documents(request: httpx.Request) -> httpx.Response:
-    if str(request.url) != CIMD_CLIENT_ID:
+    if str(request.url) not in (CIMD_CLIENT_ID, CIMD_PRIVATE_ID):
         return httpx.Response(404)
     return httpx.Response(
         200,
         json={
-            "client_id": CIMD_CLIENT_ID,
+            "client_id": str(request.url),
             "client_name": "Fake host",
             "redirect_uris": [CIMD_REDIRECT],
             "token_endpoint_auth_method": "private_key_jwt",
@@ -168,6 +175,7 @@ class Harness:
             self.settings,
             kite_transport=self.fake.transport(),
             cimd_transport=httpx.MockTransport(_cimd_documents),
+            cimd_resolver=_cimd_resolver,
             slash_api_transport=httpx.MockTransport(self.slash_api),
         )
         mcp = srv.build_server(self.app)
@@ -667,6 +675,9 @@ def test_consent_pages_carry_the_brand(h: Harness) -> None:
     assert '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 341 174"' in page
     assert 'class="slash"' in page and "markets" in page
     assert "Slash Markets" not in page and "Zap" not in page
+    # The consent step names the requesting client and every kind of access it grants.
+    assert "Requested by <strong>t</strong> (returns to client.example)" in page
+    assert "analysis scripts" in page and "email alerts" in page and "never places orders" in page
 
 
 # ---------------------------------------------------------------- ChatGPT host support
@@ -743,6 +754,12 @@ def test_cimd_client_login_with_iss_and_resource_binding(h: Harness) -> None:
         == 400
     )
     assert _authorize(web, "not-a-client", CIMD_REDIRECT, challenge).status_code == 400
+    # A valid document on a name that also resolves to a private address is never fetched.
+    assert _authorize(web, CIMD_PRIVATE_ID, CIMD_REDIRECT, challenge).status_code == 400
+    assert (
+        _authorize(web, "https://client.example:8443/c.json", CIMD_REDIRECT, challenge).status_code
+        == 400
+    )
     # Error redirects back to the client carry `iss` too (RFC 9207).
     err = _authorize(web, CIMD_CLIENT_ID, CIMD_REDIRECT, challenge, scope="bogus")
     assert err.status_code == 302
@@ -884,6 +901,56 @@ def test_existing_dcr_clients_may_request_new_scopes(h: Harness) -> None:
         assert tok.status_code == 200, tok.text
         assert "kite:read" in tok.json()["scope"].split()
         assert "run_python" in Mcp(h.base, tok.json()["access_token"]).tools()
+
+
+def test_new_tokens_are_bound_to_this_server_and_unbound_ones_still_work(h: Harness) -> None:
+    web = httpx.Client(base_url=h.base, follow_redirects=False, timeout=10)
+    reg = web.post("/register", json={"client_name": "c", "redirect_uris": [CIMD_REDIRECT]})
+    client_id, secret = reg.json()["client_id"], reg.json()["client_secret"]
+    verifier, challenge = _pkce()
+    q = _login(web, _authorize(web, client_id, CIMD_REDIRECT, challenge))
+    tok = web.post(
+        "/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": q["code"][0],
+            "redirect_uri": CIMD_REDIRECT,
+            "client_id": client_id,
+            "client_secret": secret,
+            "code_verifier": verifier,
+        },
+    ).json()
+    rows = h.app.db.query(
+        "SELECT data FROM oauth_tokens WHERE data->>'client_id' = %s", (client_id,)
+    )
+    assert len(rows) == 2 and all(r["data"]["resource"] == f"{h.base}/" for r in rows)
+    # Tokens issued before audiences were stored carry none; they keep working.
+    h.app.db.execute(
+        "UPDATE oauth_tokens SET data = data - 'resource' WHERE data->>'client_id' = %s",
+        (client_id,),
+    )
+    assert "run_python" in Mcp(h.base, tok["access_token"]).tools()
+    fresh = web.post(
+        "/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": tok["refresh_token"],
+            "client_id": client_id,
+            "client_secret": secret,
+        },
+    )
+    assert fresh.status_code == 200, fresh.text
+    assert "run_python" in Mcp(h.base, fresh.json()["access_token"]).tools()
+
+
+def test_operations_reference_is_public_and_read_only(h: Harness) -> None:
+    r = httpx.get(f"{h.base}/reference")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain")
+    text = r.text
+    assert "GET portfolio/holdings" in text and "GET candles/daily" in text
+    assert "import" not in text.split("==")[0] and "Library `zapkite`" in text
+    for write in ("place_order", "modify_order", "cancel_order", "orders/regular"):
+        assert write not in text
 
 
 # --- Trusted-app grant (RFC 7523 jwt-bearer; plan: the /markets app mints user tokens silently) ---
