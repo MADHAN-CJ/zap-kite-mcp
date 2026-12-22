@@ -43,15 +43,16 @@ const sections: readonly LegalSection[] = [
         <ul>
           <li>be at least 18 years old and able to enter into a binding contract;</li>
           <li>
-            hold a trading account with Zerodha Broking Limited (“Zerodha”) that you are entitled to
-            access through Zerodha’s Kite Connect interface;
+            if you use the Zerodha data source, hold a trading account with Zerodha Broking Limited
+            (“Zerodha”) that you are entitled to access through Zerodha’s Kite Connect interface;
           </li>
           <li>use the Service only for your own account and not on behalf of anyone else;</li>
           <li>not be barred from using the Service under any applicable law or regulation.</li>
         </ul>
         <p>
           The Service currently supports Indian markets only. We may add or remove markets, brokers
-          and AI assistants at any time.
+          and AI assistants at any time. The NSE market data source does not require a Zerodha
+          account or broker login; its prices are delayed by 15 minutes.
         </p>
       </>
     ),
@@ -145,9 +146,11 @@ const sections: readonly LegalSection[] = [
           them on a schedule during market hours and emails you when a condition becomes true.
           Alerts are informational. We do not guarantee that a check will run at any particular
           time, that an alert will be delivered or delivered promptly, or that a condition will be
-          detected before the market moves. Watchers pause automatically when your Zerodha session
-          ends and expire after the period shown on your account page. You can pause, resume or
-          cancel them there at any time.
+          detected before the market moves. Watchers using the Zerodha data source pause
+          automatically when your Zerodha session ends and resume after you reconnect. Watchers
+          using the NSE market data source do not require that broker session and use 15-minute
+          delayed data. Watchers expire after the period shown on your account page. You can pause,
+          resume or cancel them there at any time.
         </p>
       </>
     ),
@@ -392,6 +395,7 @@ export default function TermsPage() {
           <p>The full terms below are what actually applies.</p>
         </>
       }
+      lastUpdated="22 December 2026"
       sections={sections}
       title="Terms of Service"
     />

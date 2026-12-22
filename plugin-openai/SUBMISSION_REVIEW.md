@@ -30,6 +30,11 @@ Status: local package checks pass; public submission is incomplete.
   server change is separate from uploading a ZIP.
 - Removed contradictory holiday instructions from the bundled skill and its
   canonical server source. Both now direct the assistant to the returned calendar.
+- Corrected the Terms source: Zerodha eligibility applies only to its data
+  source; NSE access needs no broker login. Only Zerodha watchers pause when
+  that session ends; NSE watchers use delayed data independently. Terms now carry
+  their own 22 December 2026 update date. TypeScript and Biome checks pass.
+  These web-page changes are local and are not included in the plugin ZIP.
 
 ## Verification and outstanding checks
 
@@ -45,9 +50,8 @@ Status: local package checks pass; public submission is incomplete.
   support provides contact details; privacy identifies collection, sharing,
   retention and deletion; terms describe service scope, operator and free early
   access. Public content is verified, not legal compliance or every policy claim.
-  Terms still require a Zerodha account for all users and describe watchers as
-  pausing with that session; reconcile this with broker-independent NSE access
-  before the final submission. No legal wording or live pages were changed.
+  The published terms still have the older broker requirement and watcher wording.
+  The local source has been corrected; the website deployment remains pending.
 - Production MCP reachability, OAuth discovery, actual tools/list annotations,
   source availability and end-to-end authentication remain unverified.
 - Local demo reviewed: Screen Recording 2026-12-22 at 12.43.57 PM.mov
@@ -76,6 +80,24 @@ Status: local package checks pass; public submission is incomplete.
 - Store reviewer login details only in secure Platform fields, never in the ZIP.
 - Domain/developer verification, scans and authorized legal attestations remain
   Platform tasks. No upload, review submission, or publication has occurred.
+
+## Current online blockers
+
+- Opened Platform's Plugins dashboard in the currently signed-in Personal
+  organization. Upload is blocked by "Complete identity verification": the
+  dashboard requires a verified developer identity before creating/uploading
+  a plugin. No existing draft was listed and none was created.
+- Opened Business verification for the intended Certus publisher. Platform
+  requires a valid payment method set as the default before verification can
+  begin. The creator must add the payment method and complete verification for
+  the intended company/organization. No payment details or identity documents
+  were entered, and no legal attestations were made.
+- Attempted the documented production SSH status check; the connection to
+  port 22 was denied with "Operation not permitted" by this environment.
+  Neither production deployment nor the live watcher annotation was verified.
+- MCP OAuth remains outside the current requested work. Exact saved-draft
+  review cases and scans remain pending; the Platform identity prerequisite
+  currently prevents reaching that draft setup stage.
 
 ## Draft demo walkthrough
 

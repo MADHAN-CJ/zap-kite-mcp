@@ -19,10 +19,12 @@ export function LegalPage({
   title,
   intro,
   sections,
+  lastUpdated = legal.lastUpdated,
 }: {
   readonly title: string;
   readonly intro: ReactNode;
   readonly sections: readonly LegalSection[];
+  readonly lastUpdated?: string;
 }) {
   return (
     <main className="min-h-dvh bg-background text-foreground">
@@ -47,7 +49,7 @@ export function LegalPage({
         <article className="legal">
           <h1>{title}</h1>
           <p className="legal-meta">
-            Effective {legal.effectiveDate} · Last updated {legal.lastUpdated}
+            Effective {legal.effectiveDate} · Last updated {lastUpdated}
           </p>
           <div className="legal-intro">{intro}</div>
           <nav aria-label="Contents" className="legal-toc">
