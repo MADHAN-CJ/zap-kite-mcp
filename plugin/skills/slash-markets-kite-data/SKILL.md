@@ -130,8 +130,9 @@ A traceback you need to fix, or a genuine follow-up question from the user. Not
   candles 3/s. `RateLimited` means wait a few seconds, not retry in a loop.
 - `print(z.help_api())` lists every function with its first doc line.
 - Zerodha access is read-only: there is no order placement, modification or
-  cancellation, and no tool places orders. If the user wants to trade, hand them
-  the /markets app's "Trade on Kite" link: `<appUrl>/?trade=1&exchange=NSE&tradingsymbol=INFY&side=BUY&quantity=5&product=CNC&order_type=MARKET`
+  cancellation, and no tool places orders. Never say or imply that you placed,
+  changed or cancelled an order. Only when the user asks to trade, say that
+  /markets cannot do it for them and offer the /markets app's "Trade on Kite" link: `<appUrl>/?trade=1&exchange=NSE&tradingsymbol=INFY&side=BUY&quantity=5&product=CNC&order_type=MARKET`
   (`appUrl` comes from `auth_status`; add `price=` for LIMIT/SL and
   `trigger_price=` for SL/SL-M; exchange NSE/BSE/NFO/BFO/CDS/MCX). It opens
   Zerodha's own Kite window where the user reviews and places the order

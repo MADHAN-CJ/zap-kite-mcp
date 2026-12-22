@@ -43,6 +43,7 @@ from slashnse.schema import reference as nse_reference
 from . import pages
 from .broker import Broker
 from .channels import (
+    Channel,
     ChannelList,
     Channels,
     UnknownChannel,
@@ -52,11 +53,13 @@ from .channels import (
 )
 from .config import SCOPE, ConfigError, Settings, load_settings
 from .db import Database
-from .gateway import Gateway, RunTokens
+from .gateway import MARKET_STATUS_PATH, Gateway, RunTokens
+from .gateway import READ_PATHS as KITE_READ_PATHS
 from .identity import Identity, IdentityError
 from .mail import Mailer
+from .nse_gateway import READ_PATHS as NSE_READ_PATHS
 from .nse_gateway import NseGateway
-from .oauth import ALL_SCOPES, LoginExpired, OAuthProvider
+from .oauth import ALL_SCOPES, LoginExpired, OAuthProvider, Resolver
 from .runner import Runner
 from .sessions import MarketSessions
 from .watchers import BROKER_REASONS, Watchers
@@ -205,6 +208,7 @@ def build_app(
     kite_transport: httpx.AsyncBaseTransport | None = None,
     mail_client: httpx.Client | None = None,
     cimd_transport: httpx.AsyncBaseTransport | None = None,
+    cimd_resolver: Resolver | None = None,
     slash_api_transport: httpx.AsyncBaseTransport | None = None,
 ) -> App:
     db = Database(settings.database_url)
@@ -230,7 +234,7 @@ def build_app(
     watchers = Watchers(settings, db, broker, runner, mailer, identity, channels, sessions=sessions)
     watchers_ref.append(watchers)
     cimd_http = httpx.AsyncClient(transport=cimd_transport) if cimd_transport else None
-    provider = OAuthProvider(settings, db, cimd_http)
+    provider = OAuthProvider(settings, db, cimd_http, cimd_resolver)
     return App(
         settings,
         db,
@@ -340,6 +344,43 @@ class KiteServer(MCPServer[Any]):
                 required = [r for r in schema.get("required", []) if r != "channel"]
                 schema["required"] = [*required, "channel"]
         return tools
+
+
+CONSENT = (
+    "The assistant can read and analyse your market data and Zerodha account, run analysis "
+    "scripts that keep files in your private /markets workspace, and set up the email alerts "
+    "you ask for. It never places orders; you trade on Kite."
+)
+GATEWAY_PATHS: dict[str, tuple[str, ...]] = {
+    "kite": (*KITE_READ_PATHS, MARKET_STATUS_PATH),
+    "nse": tuple(sorted(NSE_READ_PATHS)),
+}
+
+
+def operations_reference(served: tuple[Channel, ...]) -> str:
+    """Everything an analysis script can reach, per data source: the public review document."""
+    parts = [
+        "/markets: operations available to analysis scripts",
+        "",
+        "Scripts run in a sandbox without network access. The only way out is a read gateway "
+        "that accepts GET requests on the paths listed here, for the signed-in user. No path "
+        "places, modifies or cancels an order. Email alerts are created only by the separate "
+        "create_watcher tool.",
+    ]
+    for c in served:
+        paths = "\n".join(f"  GET {p}" for p in GATEWAY_PATHS.get(c.id, ()))
+        parts += [
+            "",
+            f"== Data source `{c.id}`: {c.name} ({c.timing}) ==",
+            "",
+            "Gateway paths (GET only; sub-paths of a listed path are reads of the same kind):",
+            paths,
+            "",
+            f"Library `{c.library}` (imported as `{c.alias}`):",
+            "",
+            c.reference(),
+        ]
+    return "\n".join(parts) + "\n"
 
 
 def _is_openai_host(ctx: Context[Any, Any]) -> bool:
@@ -615,6 +656,15 @@ def build_server(app: App) -> KiteServer:
         400,
     )
 
+    async def requested_by(t: dict[str, Any]) -> str:
+        client = await app.provider.get_client(str(t.get("client_id") or ""))
+        name = (client.client_name if client else None) or "An AI assistant"
+        return pages.requested_by(name, urlparse(str(t.get("redirect_uri") or "")).hostname or "")
+
+    @server.custom_route("/reference", methods=["GET"])
+    async def reference(_: Request) -> PlainTextResponse:
+        return PlainTextResponse(operations_reference(served))
+
     @server.custom_route("/health", methods=["GET"])
     async def health(_: Request) -> JSONResponse:
         return JSONResponse({"ok": True, "service": "zap-kite-mcp", "mcp": s.mcp_url})
@@ -655,8 +705,9 @@ def build_server(app: App) -> KiteServer:
             pages.email_form(
                 f"{s.public_url}/login/email",
                 "Connect your AI assistant to your /markets account",
-                "The assistant can analyse your Zerodha account but never places orders; you trade on Kite.",
-                hidden=hidden,
+                CONSENT,
+                await requested_by(t),
+                hidden,
             ),
         )
 
@@ -664,7 +715,8 @@ def build_server(app: App) -> KiteServer:
     async def login_email(request: Request) -> HTMLResponse:
         form = await request.form()
         txn_id, email = str(form.get("txn") or ""), str(form.get("email") or "")
-        if app.provider.txn(txn_id) is None:
+        t = app.provider.txn(txn_id)
+        if t is None:
             return expired_page()
         hidden = pages.hidden("txn", txn_id)
         try:
@@ -675,8 +727,8 @@ def build_server(app: App) -> KiteServer:
             body = pages.email_form(
                 f"{s.public_url}/login/email",
                 "Connect your AI assistant to your /markets account",
-                "The assistant can analyse your Zerodha account but never places orders; you trade on Kite.",
-                pages.error_box(str(e)),
+                CONSENT,
+                await requested_by(t) + pages.error_box(str(e)),
                 hidden,
             )
             return page("Sign in", body, 400)

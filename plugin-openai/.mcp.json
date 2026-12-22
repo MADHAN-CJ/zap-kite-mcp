@@ -1,11 +1,14 @@
 {
   "mcpServers": {
     "slash-markets": {
+      "type": "streamable-http",
       "url": "https://mcp.slash.markets/",
       "extensions": {
         "com.openai": {
           "auth": {
             "type": "oauth",
+            "authorizationUrl": "https://mcp.slash.markets/authorize",
+            "tokenUrl": "https://mcp.slash.markets/token",
             "client": {
               "mode": "cimd"
             },

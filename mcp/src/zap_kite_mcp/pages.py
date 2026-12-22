@@ -66,6 +66,11 @@ def error_box(message: str) -> str:
     return f'<p class="err">{html.escape(message)}</p>'
 
 
+def requested_by(client_name: str, redirect_host: str) -> str:
+    where = f" (returns to {html.escape(redirect_host)})" if redirect_host else ""
+    return f"<p class='meta'>Requested by <strong>{html.escape(client_name)}</strong>{where}.</p>"
+
+
 def email_form(action: str, title: str, sub: str, notice: str = "", hidden: str = "") -> str:
     return (
         f"<h1>{html.escape(title)}</h1><p class='meta'>{html.escape(sub)}</p>{notice}"

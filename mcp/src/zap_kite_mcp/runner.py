@@ -5,10 +5,12 @@ import os
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 import slashnse
 import zapkite
@@ -90,6 +92,13 @@ class Runner:
                 env[key] = os.environ[key]
         return env
 
+    def prune_scripts(self) -> int:
+        """Delete every user's archived scripts older than the retention window."""
+        root = self._settings.state_dir / "scripts"
+        if not root.is_dir():
+            return 0
+        return sum(_prune(d) for d in root.iterdir() if d.is_dir() and not d.is_symlink())
+
     def run(
         self, user_id: str, code: str, timeout_s: int | None = None, kind: str = "kite"
     ) -> RunResult:
@@ -131,23 +140,31 @@ class Runner:
                         stdin=subprocess.DEVNULL,
                         start_new_session=True,
                     )
+                    assert proc.stdout is not None and proc.stderr is not None
+                    out = _Capture(proc.stdout, s.max_output_bytes)
+                    err = _Capture(proc.stderr, s.max_output_bytes // 2)
+                    deadline = time.monotonic() + timeout
                     try:
-                        out_b, err_b = proc.communicate(timeout=timeout)
+                        proc.wait(timeout=timeout)
+                        # A child the script left behind keeps the pipes open; it gets the
+                        # rest of the time limit, like the script itself.
+                        out.join(deadline - time.monotonic())
+                        err.join(deadline - time.monotonic())
+                        timed_out = out.alive or err.alive
                     except subprocess.TimeoutExpired:
                         timed_out = True
-                        with contextlib.suppress(ProcessLookupError):
-                            os.killpg(proc.pid, signal.SIGKILL)
-                        out_b, err_b = proc.communicate()
                     finally:
-                        if proc.poll() is None:
+                        if timed_out or proc.poll() is None:
                             with contextlib.suppress(ProcessLookupError):
                                 os.killpg(proc.pid, signal.SIGKILL)
                             proc.wait()
+                        out.join(5)
+                        err.join(5)
         finally:
             self._tokens.revoke(token)
         duration_ms = int((time.monotonic() - started) * 1000)
-        stdout, t1 = _cap(out_b.decode("utf-8", "replace"), s.max_output_bytes)
-        stderr, t2 = _cap(err_b.decode("utf-8", "replace"), s.max_output_bytes // 2)
+        stdout, t1 = out.text()
+        stderr, t2 = err.text()
         if timed_out:
             note = (
                 f"[timed out after {timeout}s and was killed. Fetch less, or pass a larger "
@@ -164,23 +181,51 @@ class Runner:
         )
 
 
-def _cap(text: str, limit: int) -> tuple[str, bool]:
-    data = text.encode("utf-8", "replace")
-    if len(data) <= limit:
-        return text, False
-    head = data[:limit].decode("utf-8", "ignore")
-    note = (
-        f"[output truncated: {len(data) - limit} bytes omitted. Print less; save large data to a "
-        "file in the workspace and print a summary.]"
-    )
-    return f"{head}\n{note}", True
+class _Capture:
+    """Drain one pipe while the script runs, keeping at most `limit` bytes in memory."""
+
+    def __init__(self, pipe: IO[bytes], limit: int) -> None:
+        self._pipe = pipe
+        self._limit = limit
+        self._kept = bytearray()
+        self._total = 0
+        self._thread = threading.Thread(target=self._drain, daemon=True)
+        self._thread.start()
+
+    def _drain(self) -> None:
+        with contextlib.suppress(OSError, ValueError), self._pipe:
+            while chunk := self._pipe.read(65536):
+                self._total += len(chunk)
+                room = self._limit - len(self._kept)
+                if room > 0:
+                    self._kept += chunk[:room]
+
+    @property
+    def alive(self) -> bool:
+        return self._thread.is_alive()
+
+    def join(self, timeout: float) -> None:
+        self._thread.join(timeout=max(0.0, timeout))
+
+    def text(self) -> tuple[str, bool]:
+        if self._total <= self._limit:
+            return self._kept.decode("utf-8", "replace"), False
+        head = bytes(self._kept).decode("utf-8", "ignore")
+        note = (
+            f"[output truncated: {self._total - self._limit} bytes omitted. Print less; save "
+            "large data to a file in the workspace and print a summary.]"
+        )
+        return f"{head}\n{note}", True
 
 
-def _prune(runs: Path) -> None:
+def _prune(runs: Path) -> int:
     cutoff = time.time() - _RUN_KEEP_S
+    removed = 0
     for f in runs.glob("run_*.py"):
         try:
             if f.stat().st_mtime < cutoff:
                 f.unlink()
+                removed += 1
         except OSError:
             pass
+    return removed

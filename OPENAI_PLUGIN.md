@@ -38,8 +38,9 @@ this package does not require code execution on the user's desktop.
 
 Authentication is declared under the server's `extensions.com.openai.auth`: OAuth,
 CIMD preference with the documented DCR fallback, and scopes `kite:read`, `openid`,
-and `email`. Endpoints come from OAuth discovery. No client ID/secret or bearer token
-is bundled. The endpoint is the production `https://mcp.slash.markets/`.
+and `email`. The authorization and token endpoints are declared explicitly, as OpenAI's
+package reference requires even when discovery publishes them, together with the
+`streamable-http` transport type. No client ID/secret or bearer token is bundled. The endpoint is the production `https://mcp.slash.markets/`.
 
 The portable Agent Plugins MCP schema fetched on 28 October 2026 rejects server
 `extensions` with `additionalProperties: false`, while OpenAI's current examples

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 import logging
 import secrets
+import socket
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlparse
@@ -77,9 +80,14 @@ def same_resource(a: str | None, b: str) -> bool:
 
 
 def is_cimd_client_id(client_id: str) -> bool:
-    """A Client ID Metadata Document id is an https URL with a host name, no fragment."""
+    """A Client ID Metadata Document id is an https URL on port 443 with a host name."""
     p = urlparse(client_id)
     if p.scheme != "https" or not p.hostname or p.fragment or "@" in p.netloc:
+        return False
+    try:
+        if p.port not in (None, 443):
+            return False
+    except ValueError:
         return False
     host = p.hostname.lower()
     if host in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
@@ -89,6 +97,29 @@ def is_cimd_client_id(client_id: str) -> bool:
     except ValueError:
         return True
     return False
+
+
+Resolver = Callable[[str], Awaitable[list[str]]]
+
+
+async def resolve_host(host: str) -> list[str]:
+    infos = await asyncio.get_running_loop().getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    return list(dict.fromkeys(str(info[4][0]) for info in infos))
+
+
+def public_address(addresses: list[str]) -> str | None:
+    """The address to connect to, or None unless EVERY resolved address is publicly routable."""
+    if not addresses:
+        return None
+    for raw in addresses:
+        try:
+            ip = ipaddress.ip_address(raw.split("%", 1)[0])
+        except ValueError:
+            return None
+        mapped = getattr(ip, "ipv4_mapped", None)
+        if not (mapped or ip).is_global:
+            return None
+    return addresses[0]
 
 
 class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken, AccessToken]):
@@ -102,11 +133,18 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
     """
 
     def __init__(
-        self, settings: Settings, db: Database, http: httpx.AsyncClient | None = None
+        self,
+        settings: Settings,
+        db: Database,
+        http: httpx.AsyncClient | None = None,
+        resolver: Resolver | None = None,
     ) -> None:
         self._settings = settings
         self._db = db
+        # An injected client (tests) is used as given; ours connects to the vetted address.
+        self._pin = http is None
         self._http = http or httpx.AsyncClient(timeout=CIMD_TIMEOUT_S, follow_redirects=False)
+        self._resolve = resolver or resolve_host
         self._cimd: dict[str, tuple[float, OAuthClientInformationFull]] = {}
 
     def trusted_client(self) -> OAuthClientInformationFull | None:
@@ -142,16 +180,11 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         cached = self._cimd.get(client_id)
         if cached and cached[0] > time.monotonic():
             return cached[1]
-        try:
-            r = await self._http.get(client_id, headers={"Accept": "application/json"})
-        except httpx.HTTPError as e:
-            log.warning("CIMD fetch failed for %s: %s", client_id, e)
-            return None
-        if r.status_code != 200 or len(r.content) > CIMD_MAX_BYTES:
-            log.warning("CIMD rejected for %s: status %s", client_id, r.status_code)
+        raw = await self._fetch_cimd(client_id)
+        if raw is None:
             return None
         try:
-            doc = r.json()
+            doc = json.loads(raw)
         except ValueError:
             return None
         client = _client_from_document(client_id, doc)
@@ -160,6 +193,45 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             return None
         self._cimd[client_id] = (time.monotonic() + CIMD_TTL_S, client)
         return client
+
+    async def _fetch_cimd(self, client_id: str) -> bytes | None:
+        """Fetch the document from a public address only, reading at most CIMD_MAX_BYTES.
+
+        The host is resolved once and the connection goes to that address (certificate and
+        Host still checked against the name), so a name that resolves to a private, loopback
+        or link-local address is refused and cannot be swapped between check and connect.
+        """
+        host = urlparse(client_id).hostname or ""
+        try:
+            address = public_address(await self._resolve(host))
+        except OSError as e:
+            log.warning("CIMD host %s did not resolve: %s", host, e)
+            return None
+        if address is None:
+            log.warning("CIMD host %s is not a public address", host)
+            return None
+        url, headers = client_id, {"Accept": "application/json"}
+        extensions: dict[str, Any] = {}
+        if self._pin:
+            literal = f"[{address}]" if ":" in address else address
+            url = str(httpx.URL(client_id).copy_with(host=literal))
+            headers["Host"] = host
+            extensions["sni_hostname"] = host
+        try:
+            async with self._http.stream("GET", url, headers=headers, extensions=extensions) as r:
+                if r.status_code != 200:
+                    log.warning("CIMD rejected for %s: status %s", client_id, r.status_code)
+                    return None
+                body = bytearray()
+                async for chunk in r.aiter_bytes():
+                    body += chunk
+                    if len(body) > CIMD_MAX_BYTES:
+                        log.warning("CIMD rejected for %s: document too large", client_id)
+                        return None
+                return bytes(body)
+        except httpx.HTTPError as e:
+            log.warning("CIMD fetch failed for %s: %s", client_id, e)
+            return None
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         self._db.execute(
@@ -347,6 +419,8 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             secrets.token_urlsafe(32),
             secrets.token_hex(8),
         )
+        # Every new token carries an audience; a client that sent none gets this server's.
+        resource = resource or self._settings.mcp_url
         data = Jsonb(
             {"client_id": client_id, "subject": subject, "scopes": scopes, "resource": resource}
         )
@@ -378,7 +452,14 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
     def _issue_access(self, client_id: str, subject: str, scopes: list[str]) -> OAuthToken:
         """Access token only (1 h) for the trusted-app grant; the app re-mints, never refreshes."""
         access = secrets.token_urlsafe(32)
-        data = Jsonb({"client_id": client_id, "subject": subject, "scopes": scopes})
+        data = Jsonb(
+            {
+                "client_id": client_id,
+                "subject": subject,
+                "scopes": scopes,
+                "resource": self._settings.mcp_url,
+            }
+        )
         self._db.execute(
             "INSERT INTO oauth_tokens (token_hash, kind, data, pair, expires_at) VALUES "
             "(%s, 'access', %s, %s, %s)",
