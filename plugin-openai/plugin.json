@@ -70,7 +70,8 @@
           ]
         },
         "commerce": false,
-        "commerce_description": "The plugin is free to access. It does not sell access, credits, subscriptions or other purchases, execute trades, or process payments."
+        "commerce_description": "The plugin is free to access. It does not sell access, credits, subscriptions or other purchases, execute trades, or process payments.",
+        "demo_recording_url": "https://drive.google.com/file/d/1IOi7GLr8eYUBSo9DEYY-hhgbhnHw3aMV/view"
       },
       "publication": {
         "release_notes": "One connection now serves two data sources: the connected Zerodha account and NSE market data (15 minutes delayed, no broker login). New tools list the sources available to the signed-in user and return the guide for each; analysis and watcher tools take the chosen source as a required argument.",

@@ -46,8 +46,19 @@ Status: local package checks pass; public submission is incomplete.
   establish what is currently published.
 - Production MCP reachability, OAuth discovery, actual tools/list annotations,
   source availability and end-to-end authentication remain unverified.
-- No demo recording link was supplied. Keep demo_recording_url absent until a
-  real hosted recording has been played back and checked.
+- Local demo reviewed: Screen Recording 2026-12-22 at 12.43.57 PM.mov
+  (78.3 seconds, silent). Sampled frames show source availability at 15-23s,
+  completed TCS history analysis with dates/delay at 46-54s, and the no-trading
+  explanation at 69-77s. This supports a short demo, not completion of every
+  declared review case or verification of underlying tool arguments.
+- Supplied hosted recording: https://drive.google.com/file/d/1IOi7GLr8eYUBSo9DEYY-hhgbhnHw3aMV/view
+  Drive metadata matches the recording filename and reports a shared file, but
+  full permissions are unavailable. Web retrieval showed only a sign-in label;
+  browser playback verification was blocked by an unavailable browser route.
+  The creator subsequently confirmed that it plays after being asked to test
+  in a private/incognito window. This is creator-confirmed playback, not an
+  independent anonymous playback check by the assistant. The supplied URL is
+  now set in review.demo_recording_url in both manifests and the rebuilt ZIP.
 - Reviewer access requires a dedicated sample account. The documented sign-in
   uses emailed codes: prepare an account for mcp-review@theaicompany.org and enable
   the data/session access needed for the cases. An active daily Zerodha session
