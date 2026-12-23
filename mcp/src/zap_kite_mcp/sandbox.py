@@ -70,6 +70,7 @@ def _executable_links(executable: Path) -> list[tuple[Path, Path]]:
 # Room for scripts that keep no files. Both folders live in memory, so they are capped.
 TEMP_WORKSPACE_BYTES = 128 * 1024 * 1024
 TEMP_TMP_BYTES = 64 * 1024 * 1024
+MEMORY_BYTES = 512 * 1024 * 1024
 
 
 class Sandbox:
@@ -144,7 +145,7 @@ class Sandbox:
         # Hard resource limits cannot be raised by the submitted program.
         bootstrap = (
             "import resource,runpy,sys;"
-            "resource.setrlimit(resource.RLIMIT_AS,(536870912,536870912));"
+            f"resource.setrlimit(resource.RLIMIT_AS,({MEMORY_BYTES},{MEMORY_BYTES}));"
             "resource.setrlimit(resource.RLIMIT_FSIZE,(67108864,67108864));"
             "resource.setrlimit(resource.RLIMIT_NOFILE,(128,128));"
             "sys.path.insert(0,'/library');runpy.run_path('/job/code.py',run_name='__main__')"

@@ -17,6 +17,7 @@ MUSE_ALERTS_SCOPE = "alerts:write"
 # The address a watcher or a login was made on. Nothing made on the second address keeps files.
 MAIN_ORIGIN = "main"
 MUSE_ORIGIN = "muse"
+MAX_REQUEST_BYTES = 512 * 1024
 
 
 class ConfigError(RuntimeError):

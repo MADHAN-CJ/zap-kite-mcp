@@ -48,7 +48,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from slashnse.schema import reference as nse_reference
 
-from . import pages
+from . import docs, pages
 from .broker import Broker
 from .channels import (
     Channel,
@@ -61,6 +61,7 @@ from .channels import (
 )
 from .config import (
     MAIN_ORIGIN,
+    MAX_REQUEST_BYTES,
     MUSE_ALERTS_SCOPE,
     MUSE_ORIGIN,
     SCOPE,
@@ -699,6 +700,10 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
         _change_tools(server, app, subject, write_scheme)
         _disconnect_route(server, app)
 
+        @server.custom_route("/docs", methods=["GET"])
+        async def documentation(_: Request) -> HTMLResponse:
+            return HTMLResponse(docs.page(await server.list_tools(), served, s, w))
+
     def page(title: str, body: str, status: int = 200) -> HTMLResponse:
         return HTMLResponse(pages.shell(title, body, s.app_url), status_code=status)
 
@@ -1127,7 +1132,7 @@ def _mount_nse(asgi: Starlette, nse_server: MCPServer[Any], s: Settings) -> None
         streamable_http_path="/nse",
         stateless_http=True,
         json_response=True,
-        max_request_body_size=512 * 1024,
+        max_request_body_size=MAX_REQUEST_BYTES,
         transport_security=transport_security(s),
         host=s.host,
     )
@@ -1149,7 +1154,7 @@ def build_asgi(
         streamable_http_path="/",
         stateless_http=True,
         json_response=True,
-        max_request_body_size=512 * 1024,
+        max_request_body_size=MAX_REQUEST_BYTES,
         transport_security=transport_security(s),
         host=s.host,
     )

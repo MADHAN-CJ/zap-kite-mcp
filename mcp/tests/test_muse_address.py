@@ -479,7 +479,7 @@ COMMANDS = re.compile(
 def shown_texts(h: Harness) -> dict[str, str]:
     """Every text of ours that the second address can show."""
     web = _web(h.muse)
-    seen = {path: web.get(path).text for path in ("/reference", "/health")}
+    seen = {path: web.get(path).text for path in ("/docs", "/reference", "/health")}
     started = _authorize(web, CIMD_CLIENT_ID, CIMD_REDIRECT, _pkce()[1])
     seen["login page"] = web.get(started.headers["location"]).text
     seen["expired login"] = web.get("/login?txn=none").text

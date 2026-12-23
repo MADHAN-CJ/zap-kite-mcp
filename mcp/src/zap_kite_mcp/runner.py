@@ -22,7 +22,7 @@ from .stock_list import StockList
 from .wording import MAIN
 
 _ENV_PASS = ("TZ", "LANG", "LC_ALL")
-_RUN_KEEP_S = 24 * 3600
+RUN_KEEP_S = 24 * 3600
 
 
 @dataclass(frozen=True)
@@ -245,7 +245,7 @@ def _folder_name(user_id: str) -> str:
 
 
 def _prune(runs: Path) -> int:
-    cutoff = time.time() - _RUN_KEEP_S
+    cutoff = time.time() - RUN_KEEP_S
     removed = 0
     for f in runs.glob("run_*.py"):
         try:
