@@ -274,13 +274,14 @@ def test_disconnecting_ends_the_login_and_deletes_its_alerts(
     assert _refresh(h.muse, CIMD_CLIENT_ID, tokens["refresh_token"]).status_code == 400
     left = {"elsewhere", "not-mine"}
     assert _alerts(h) == left
-    for table, column in (
-        ("watcher_fires", "watcher_id"),
-        ("eve.notification_jobs", "subject_id"),
-        ("eve.watcher_observations", "watcher_id"),
+    # The website keeps the emails and check history it has stored.
+    for table, column, kept in (
+        ("watcher_fires", "watcher_id", left),
+        ("eve.notification_jobs", "subject_id", {*left, "mine"}),
+        ("eve.watcher_observations", "watcher_id", {*left, "mine"}),
     ):
         rows = h.app.db.query(f"SELECT DISTINCT {column} AS wid FROM {table}")
-        assert {r["wid"] for r in rows} == left, table
+        assert {r["wid"] for r in rows} == kept, table
     assert h.app.db.query("SELECT 1 FROM watchers WHERE status <> 'ARMED'") == []
     assert status_with(h.base, main) == 200
     # The account and its Zerodha login are not part of the connection.
@@ -409,32 +410,6 @@ def test_a_login_not_renewed_for_30_days_counts_as_disconnected(h: Harness) -> N
     )
     sweep(h)
     assert _alerts(h) == {"elsewhere", "not-mine"}
-
-
-@needs_db
-def test_when_deleting_fails_the_alert_stops_and_is_deleted_later(
-    h: Harness, app_tables: None
-) -> None:
-    tokens = sign_in(h.muse)
-    _alert(h, "mine")
-    h.app.db.execute(
-        """
-        CREATE FUNCTION eve.refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
-          RAISE EXCEPTION 'permission denied' USING ERRCODE = '42501';
-        END $$;
-        CREATE TRIGGER refuse BEFORE DELETE ON eve.watcher_observations
-          FOR EACH ROW EXECUTE FUNCTION eve.refuse();
-        """
-    )
-    assert _revoke(h, tokens["refresh_token"]) == 200
-    assert status_with(h.muse, tokens["access_token"]) == 401
-    sweep(h)
-    (row,) = h.app.db.query("SELECT status FROM watchers")
-    assert row["status"] == "CANCELLED"
-    h.app.db.execute("DROP TRIGGER refuse ON eve.watcher_observations")
-    sweep(h)
-    assert _alerts(h) == set()
-    assert h.app.db.query("SELECT 1 FROM eve.watcher_observations") == []
 
 
 # ---------------------------------------------------------------- limits

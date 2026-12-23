@@ -6,9 +6,8 @@ import logging
 import os
 
 import httpx
-import psycopg
 
-from .db import Database, Row
+from .db import Database
 
 log = logging.getLogger(__name__)
 
@@ -19,17 +18,6 @@ def app_delivery_enabled(db: Database) -> bool:
         return False
     control = db.one("SELECT enabled FROM eve.notification_control WHERE id = 1")
     return bool(control and control["enabled"])
-
-
-def delete_app_records(conn: psycopg.Connection[Row], watcher_ids: list[str]) -> None:
-    """Delete the emails and check history the app's database triggers stored for watchers."""
-    for table, column in (
-        ("eve.notification_jobs", "subject_id"),
-        ("eve.watcher_observations", "watcher_id"),
-    ):
-        found = conn.execute("SELECT to_regclass(%s) AS name", (table,)).fetchone()
-        if found and found["name"]:
-            conn.execute(f"DELETE FROM {table} WHERE {column} = ANY(%s)", (watcher_ids,))
 
 
 def wake_app_delivery() -> None:
