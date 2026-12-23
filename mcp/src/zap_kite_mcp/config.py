@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -78,6 +79,8 @@ class Settings:
     # and its own limit on scripts running at once. Empty = the address is off.
     muse_url: str
     muse_max_concurrent_runs: int
+    # Where the MCP endpoint is, right after public_url.
+    mcp_path: str = "/"
 
     @property
     def identity_assertion_enabled(self) -> bool:
@@ -93,7 +96,7 @@ class Settings:
 
     @property
     def mcp_url(self) -> str:
-        return f"{self.public_url}/"
+        return f"{self.public_url}{self.mcp_path}"
 
     @property
     def nse_mcp_url(self) -> str:
@@ -109,17 +112,24 @@ class Settings:
 
 
 def _muse_url(public_url: str) -> str:
-    """The second address: a bare origin on another host than the main one, or empty."""
+    """The second address: a path on the main one (https://host/name), an origin on a host name
+    of its own, or empty."""
     url = _env("ZAP_KITE_MCP_MUSE_URL").rstrip("/")
     if not url:
         return ""
     p = urlparse(url)
-    if p.scheme not in ("https", "http") or not p.hostname or p.path or p.query or p.fragment:
-        raise ConfigError("ZAP_KITE_MCP_MUSE_URL must be an origin such as https://mcp.example.com")
+    if p.path:
+        if url != public_url + p.path or urlparse(public_url).path:
+            raise ConfigError("ZAP_KITE_MCP_MUSE_URL with a path must be on the main address")
+        if not re.fullmatch(r"/[a-z0-9-]+", p.path):
+            raise ConfigError("ZAP_KITE_MCP_MUSE_URL can have one path part, such as /muse")
+        return url
+    if p.scheme not in ("https", "http") or not p.hostname or p.query or p.fragment:
+        raise ConfigError("ZAP_KITE_MCP_MUSE_URL must be a URL such as https://mcp.example.com")
     if p.scheme == "http" and p.hostname not in ("localhost", "127.0.0.1"):
         raise ConfigError("ZAP_KITE_MCP_MUSE_URL must use https")
     if p.hostname == urlparse(public_url).hostname:
-        raise ConfigError("ZAP_KITE_MCP_MUSE_URL needs its own host name")
+        raise ConfigError("ZAP_KITE_MCP_MUSE_URL needs its own host name or a path")
     return url
 
 

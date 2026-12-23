@@ -34,7 +34,7 @@ ABSENT = ("/revoke", "/docs", "/mcp")
 pytestmark = pytest.mark.skipif(not _db_available(), reason="no Postgres")
 
 
-@pytest.fixture(scope="module", params=[True, False], ids=["muse-on", "muse-off"])
+@pytest.fixture(scope="module", params=["path", "host", "off"])
 def h(
     request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
 ) -> Iterator[Harness]:

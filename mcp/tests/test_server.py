@@ -165,10 +165,11 @@ class FakeSlashApi:
 
 
 class Harness:
-    def __init__(self, tmp: Path, *, muse: bool = True) -> None:
+    def __init__(self, tmp: Path, *, muse: str = "path") -> None:
+        """`muse`: the second address is a "path", a "host" of its own, or "off"."""
         self.port = _free_port()
         self.base = f"http://127.0.0.1:{self.port}"
-        self.muse = f"http://localhost:{self.port}"
+        self.muse = f"http://localhost:{self.port}" if muse == "host" else f"{self.base}/muse"
         self.fake = FakeKite()
         self.slash_api = FakeSlashApi()
         env = {
@@ -196,7 +197,7 @@ class Harness:
             "OPENAI_APPS_CHALLENGE_TOKEN": CHALLENGE_TOKEN,
             "SLASH_API_URL": "https://slash-api.test",
             "SLASH_API_JWT_SECRET": NSE_SECRET,
-            "ZAP_KITE_MCP_MUSE_URL": self.muse if muse else "",
+            "ZAP_KITE_MCP_MUSE_URL": "" if muse == "off" else self.muse,
         }
         self._old = {k: os.environ.get(k) for k in env}
         os.environ.update(env)

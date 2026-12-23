@@ -25,8 +25,9 @@ for key in ("ZAP_KITE_MCP_PUBLIC_URL", "ZAP_KITE_MCP_APP_URL", "RESEND_API_KEY",
         raise SystemExit(f"Missing production setting: {key}")
 if not settings.public_url.startswith("https://") or not settings.app_url.startswith("https://"):
     raise SystemExit("Production public URLs must use HTTPS")
-if settings.muse_url not in ("", "https://mcp-server.slash.markets"):
-    raise SystemExit("Production ZAP_KITE_MCP_MUSE_URL must be https://mcp-server.slash.markets")
+MUSE_URLS = ("https://mcp.slash.markets/muse", "https://mcp-server.slash.markets")
+if settings.muse_url and settings.muse_url not in MUSE_URLS:
+    raise SystemExit(f"Production ZAP_KITE_MCP_MUSE_URL must be one of: {', '.join(MUSE_URLS)}")
 REVIEWER_LOGIN_EMAIL = "mcp-review@theaicompany.org"
 if settings.dev_login_email or settings.dev_login_code:
     if settings.dev_login_email != REVIEWER_LOGIN_EMAIL or not settings.dev_login_code:

@@ -181,6 +181,8 @@ def muse_view(app: App) -> App:
     settings = replace(
         app.settings,
         public_url=app.settings.muse_url,
+        # The address as users enter it: no slash after a path.
+        mcp_path="" if urlparse(app.settings.muse_url).path else "/",
         muse_url="",
         max_concurrent_runs=app.settings.muse_max_concurrent_runs,
         trusted_client_id="",
@@ -762,6 +764,10 @@ def transport_security(settings: Settings) -> TransportSecuritySettings:
     )
 
 
+AUTH_SERVER_METADATA = "/.well-known/oauth-authorization-server"
+RESOURCE_METADATA = "/.well-known/oauth-protected-resource"
+
+
 class _IssOnRedirect:
     """Add RFC 9207 `iss` to the error redirects the SDK's /authorize sends back to a client."""
 
@@ -951,7 +957,7 @@ def build_asgi(
     for route in asgi.router.routes:
         if not isinstance(route, Route):
             continue
-        if route.path == "/.well-known/oauth-authorization-server":
+        if route.path == AUTH_SERVER_METADATA:
             route.app = cors_middleware(serve_metadata, ["GET", "OPTIONS"])
         elif route.path == "/authorize":
             route.app = _IssOnRedirect(route.app, s.public_url, f"{s.public_url}/login")
@@ -960,20 +966,40 @@ def build_asgi(
     return asgi
 
 
-class HostRouter:
-    """Serve one app on its own host name and the main app on every other one, the loopback
-    address the sandbox calls included. Startup and shutdown go to the main app."""
+class AddressRouter:
+    """Serve the second address with its own app and everything else with the main app, the
+    loopback calls of the sandbox included. The second address is a path on the main one or a
+    host name of its own. Startup and shutdown go to the main app."""
 
-    def __init__(self, main: ASGIApp, host: str, app: ASGIApp) -> None:
+    def __init__(self, main: ASGIApp, url: str, app: ASGIApp) -> None:
         self._main = main
-        self._host = host.lower()
         self._app = app
+        p = urlparse(url)
+        self._host = p.hostname or ""
+        self._prefix = p.path
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        own = False
-        if scope["type"] == "http":
-            own = Headers(scope=scope).get("host", "").split(":")[0].lower() == self._host
-        await (self._app if own else self._main)(scope, receive, send)
+        own = self._own(scope) if scope["type"] == "http" else None
+        if own is None:
+            await self._main(scope, receive, send)
+        else:
+            await self._app(own, receive, send)
+
+    def _own(self, scope: Scope) -> Scope | None:
+        """The request as the second address's app sees it, or None if it is not for it."""
+        prefix, path = self._prefix, scope["path"]
+        if not prefix:
+            host = Headers(scope=scope).get("host", "").split(":")[0].lower()
+            return scope if host == self._host else None
+        if path == prefix or path.startswith(f"{prefix}/"):
+            # No redirect to the version with a slash: hosts post to the address as entered.
+            path = f"{prefix}/" if path == prefix else path
+            return {**scope, "root_path": prefix, "path": path}
+        # Sign-in details of an address with a path are looked up at the host root, with the
+        # path at the end (RFC 8414, RFC 9728). The app has the second one under that name.
+        if path == f"{AUTH_SERVER_METADATA}{prefix}":
+            return {**scope, "path": AUTH_SERVER_METADATA}
+        return scope if path == f"{RESOURCE_METADATA}{prefix}" else None
 
 
 def build_site(app: App) -> ASGIApp:
@@ -986,7 +1012,14 @@ def build_site(app: App) -> ASGIApp:
     muse = muse_view(app)
     muse_asgi = build_asgi(build_server(muse, main_address=False), muse.settings)
     _add_lifespan(main, lambda: muse_asgi.router.lifespan_context(muse_asgi))
-    return HostRouter(main, urlparse(s.muse_url).hostname or "", muse_asgi)
+    prefix = urlparse(s.muse_url).path
+    for route in main.router.routes:
+        path = getattr(route, "path", "")
+        if prefix and (path == prefix or path.startswith(f"{prefix}/")):
+            raise ConfigError(
+                f"ZAP_KITE_MCP_MUSE_URL: {prefix} is already used by the main address"
+            )
+    return AddressRouter(main, s.muse_url, muse_asgi)
 
 
 def serve(app: App) -> None:
@@ -998,7 +1031,7 @@ def serve(app: App) -> None:
     if s.nse_enabled:
         log.info("NSE data MCP at %s -> %s", s.nse_mcp_url, s.slash_api_url)
     if s.muse_enabled:
-        log.info("second address %s/", s.muse_url)
+        log.info("second address %s", s.muse_url)
     try:
         uvicorn.run(site, host=s.host, port=s.port, log_level="info")
     finally:

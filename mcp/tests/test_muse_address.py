@@ -1,4 +1,5 @@
-"""The second address: same process and accounts, separate sign-in."""
+"""The second address: same process and accounts, separate sign-in. Every test runs with the
+address as a path on the main one and as a host name of its own."""
 
 from __future__ import annotations
 
@@ -6,17 +7,24 @@ import json
 import re
 import sys
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+import anyio
 import httpx
+import httpx2
 import pytest
+from mcp import ClientSession
+from mcp.client.auth import AuthorizationCodeResult, OAuthClientProvider, TokenStorage
+from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
 from psycopg.types.json import Jsonb
 
 from zap_kite_mcp.config import ConfigError, load_settings
 from zap_kite_mcp.crypto import token_hash
-from zap_kite_mcp.server import muse_view
+from zap_kite_mcp.server import build_site, muse_view
 from zap_kite_mcp.wording import MUSE
 
 from .test_server import (
@@ -40,9 +48,11 @@ TOOL = "analyze_markets_and_portfolio"
 pytestmark = pytest.mark.skipif(not _db_available(), reason="no Postgres")
 
 
-@pytest.fixture(scope="module")
-def harness(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Harness]:
-    harness = Harness(tmp_path_factory.mktemp("muse"))
+@pytest.fixture(scope="module", params=["path", "host"])
+def harness(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[Harness]:
+    harness = Harness(tmp_path_factory.mktemp("muse"), muse=request.param)
     yield harness
     harness.stop()
 
@@ -118,23 +128,42 @@ def status_with(base: str, token: str, path: str = "/") -> int:
     ).status_code
 
 
+def at_path(h: Harness) -> bool:
+    return h.muse.startswith(h.base)
+
+
 def test_own_sign_in_metadata(h: Harness) -> None:
-    web = _web(h.muse)
-    meta = web.get("/.well-known/oauth-authorization-server").json()
-    assert meta["issuer"].rstrip("/") == h.muse
+    """Followed as a host does: refused call, resource details, sign-in details."""
+    entered = h.muse if at_path(h) else f"{h.muse}/"
+    denied = httpx.post(entered, json={})
+    assert denied.status_code == 401
+    found = re.search(r'resource_metadata="([^"]+)"', denied.headers["www-authenticate"])
+    assert found
+    resource = httpx.get(found[1]).json()
+    assert resource["resource"] == entered
+    issuer = resource["authorization_servers"][0]
+    root, path = (h.base, "/muse") if at_path(h) else (h.muse, "")
+    assert found[1] == f"{root}/.well-known/oauth-protected-resource{path}"
+    meta = httpx.get(f"{root}/.well-known/oauth-authorization-server{path}").json()
+    assert meta["issuer"] == issuer and issuer.rstrip("/") == h.muse
+    assert _web(h.muse).get("/.well-known/oauth-authorization-server").json() == meta
     for key in ("authorization_endpoint", "token_endpoint", "registration_endpoint"):
         assert meta[key].startswith(f"{h.muse}/"), key
     assert meta["scopes_supported"] == ["kite:read"]
     assert meta["client_id_metadata_document_supported"] is True
     assert meta["grant_types_supported"] == ["authorization_code", "refresh_token"]
     assert "userinfo_endpoint" not in meta
-    resource = web.get("/.well-known/oauth-protected-resource").json()
-    assert resource["resource"] == f"{h.muse}/"
-    assert [a.rstrip("/") for a in resource["authorization_servers"]] == [h.muse]
-    denied = web.post("/", json={})
-    assert denied.status_code == 401
-    assert f"{h.muse}/.well-known/oauth-protected-resource" in denied.headers["www-authenticate"]
-    assert h.base not in json.dumps([meta, resource]) + denied.headers["www-authenticate"]
+    others = json.dumps([meta, resource]).replace(h.muse, "")
+    assert "127.0.0.1" not in others and "localhost" not in others
+
+
+def test_address_with_and_without_a_slash(h: Harness) -> None:
+    token = sign_in(h.muse)["access_token"]
+    assert status_with(h.muse, token, "") == status_with(h.muse, token, "/") == 200
+    for resource in (h.muse, f"{h.muse}/"):
+        q, verifier = _code(h.muse, CIMD_CLIENT_ID, resource=resource)
+        got = _exchange(h.muse, CIMD_CLIENT_ID, q["code"][0], verifier, resource=resource)
+        assert status_with(h.muse, got.json()["access_token"]) == 200, resource
 
 
 def test_sign_in_with_a_metadata_document(h: Harness) -> None:
@@ -142,6 +171,58 @@ def test_sign_in_with_a_metadata_document(h: Harness) -> None:
     assert q["iss"] == [h.muse]
     tokens = _exchange(h.muse, CIMD_CLIENT_ID, q["code"][0], verifier).json()
     assert json.loads(Mcp(h.muse, tokens["access_token"]).tool("auth_status")[0])["signedIn"]
+
+
+class _Memory(TokenStorage):
+    def __init__(self) -> None:
+        self.tokens: OAuthToken | None = None
+        self.client: OAuthClientInformationFull | None = None
+
+    async def get_tokens(self) -> OAuthToken | None:
+        return self.tokens
+
+    async def set_tokens(self, tokens: OAuthToken) -> None:
+        self.tokens = tokens
+
+    async def get_client_info(self) -> OAuthClientInformationFull | None:
+        return self.client
+
+    async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
+        self.client = client_info
+
+
+def test_a_standard_client_needs_only_the_address(h: Harness) -> None:
+    """The SDK's own client finds the sign-in, registers, signs in and lists the tools."""
+    back: list[AuthorizationCodeResult] = []
+
+    async def open_browser(url: str) -> None:
+        assert url.startswith(f"{h.muse}/authorize?")
+        web = _web(h.muse)
+        q = {name: values[0] for name, values in _login(web, web.get(url)).items()}
+        back.append(AuthorizationCodeResult(code=q["code"], state=q["state"], iss=q["iss"]))
+
+    async def returned() -> AuthorizationCodeResult:
+        return back.pop()
+
+    async def tools() -> list[str]:
+        auth = OAuthClientProvider(
+            h.muse,
+            OAuthClientMetadata.model_validate(
+                {"client_name": "Standard", "redirect_uris": [CIMD_REDIRECT]}
+            ),
+            _Memory(),
+            open_browser,
+            returned,
+        )
+        async with (
+            httpx2.AsyncClient(auth=auth, timeout=20) as http,
+            streamable_http_client(h.muse, http_client=http) as streams,
+            ClientSession(streams[0], streams[1]) as session,
+        ):
+            await session.initialize()
+            return [t.name for t in (await session.list_tools()).tools]
+
+    assert TOOL in anyio.run(tools)
 
 
 @pytest.mark.parametrize("method", ["none", "client_secret_post"])
@@ -254,10 +335,33 @@ def test_internal_routes_are_not_on_the_second_address(h: Harness) -> None:
         assert web.get(path).status_code == 404, path
     sweep = web.post("/internal/sweep", headers={"x-sweep-secret": "sweep-secret-for-tests"})
     assert sweep.status_code == 404
-    assert web.get("/health").json()["mcp"] == f"{h.muse}/"
+    assert web.get("/health").json()["mcp"].rstrip("/") == h.muse
+
+
+def test_only_the_exact_path_picks_the_address(h: Harness) -> None:
+    if not at_path(h):
+        pytest.skip("the address is a host name")
+    token = sign_in(h.muse)["access_token"]
+    for path in ("/musex", "/MUSE", "/mus", "/x/muse", "//muse"):
+        assert status_with(h.base, token, path) in (401, 404), path
+        assert httpx.get(f"{h.base}{path}/health").status_code == 404, path
+    for path in ("/muse/muse/health", "/muse/internal/sweep", "/muse/../kite/user/profile"):
+        assert httpx.get(f"{h.base}{path}").status_code in (401, 404), path
+    main = httpx.get(f"{h.base}/.well-known/oauth-authorization-server").json()
+    assert main["issuer"].rstrip("/") == h.base
+
+
+def test_a_path_the_main_address_uses_is_refused(h: Harness) -> None:
+    for taken in ("nse", "kite", "login", "token"):
+        settings = replace(h.settings, muse_url=f"{h.base}/{taken}")
+        with pytest.raises(ConfigError, match="already used"):
+            build_site(replace(h.app, settings=settings))
 
 
 def test_host_header_picks_the_address(h: Harness) -> None:
+    if at_path(h):
+        pytest.skip("the address is a path")
+
     def issuer(host: str) -> str:
         r = httpx.get(f"{h.base}/.well-known/oauth-authorization-server", headers={"Host": host})
         assert r.status_code == 200, host
@@ -268,16 +372,21 @@ def test_host_header_picks_the_address(h: Harness) -> None:
         assert issuer(host) == h.base, host
 
 
-def test_switched_off_the_address_is_gone(tmp_path_factory: pytest.TempPathFactory) -> None:
-    on = Harness(tmp_path_factory.mktemp("on"))
+@pytest.mark.parametrize("kind", ["path", "host"])
+def test_switched_off_the_address_is_gone(
+    kind: str, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    on = Harness(tmp_path_factory.mktemp("on"), muse=kind)
     on.reset_db()
     token = sign_in(on.muse)["access_token"]
     on.stop()
-    off = Harness(tmp_path_factory.mktemp("off"), muse=False)
+    off = Harness(tmp_path_factory.mktemp("off"), muse="off")
     try:
-        meta = httpx.get(f"{off.muse}/.well-known/oauth-authorization-server").json()
-        assert meta["issuer"].rstrip("/") == off.base
-        assert status_with(off.muse, token) == 401
+        assert status_with(off.muse, token) == 404
+        for part in ("authorization-server", "protected-resource"):
+            url = f"{off.base}/.well-known/oauth-{part}/muse"
+            assert httpx.get(url).status_code == 404
+        assert status_with(f"http://localhost:{off.port}", token) == 401
         assert status_with(off.base, token) == 401
         # Even a valid main token is refused on a host name this process does not serve.
         r = httpx.post(
@@ -311,12 +420,16 @@ def test_shared_program_separate_run_limit(h: Harness, monkeypatch: pytest.Monke
         "mcp-server.example",
         "http://mcp-server.example",
         "https://mcp-server.example/muse",
+        "BASE/muse/v1",
+        "BASE/Muse",
+        "BASE/muse?x=1",
+        "BASE",
         "https://mcp-server.example?x=1",
         "https://127.0.0.1",
     ],
 )
 def test_bad_settings_are_refused(h: Harness, monkeypatch: pytest.MonkeyPatch, url: str) -> None:
-    monkeypatch.setenv("ZAP_KITE_MCP_MUSE_URL", url)
+    monkeypatch.setenv("ZAP_KITE_MCP_MUSE_URL", url.replace("BASE", h.base))
     with pytest.raises(ConfigError):
         load_settings()
 
