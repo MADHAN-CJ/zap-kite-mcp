@@ -21,6 +21,7 @@ from .mail import Mailer
 from .notifications import app_delivery_enabled, wake_app_delivery
 from .pages import LOGOMARK_PATHS
 from .runner import Runner
+from .wording import MAIN, MUSE
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +61,31 @@ MUSE_ORIGIN = "muse"
 
 def keeps_files(origin: str) -> bool:
     return origin != MUSE_ORIGIN
+
+
+class ChangeRefused(ValueError):
+    """The user's change to a watcher was not made; the message says why."""
+
+
+# What the user may do to a watcher, from which states, and the columns it sets. The website
+# has the same rules (slash-kite-eve-agent, lib/server/watches.ts); keep the two equal.
+CHANGES: dict[str, tuple[tuple[str, ...], dict[str, Any]]] = {
+    "pause": (
+        ("ARMED",),
+        {"status": "PAUSED", "paused_by": "user", "status_reason": None},
+    ),
+    "resume": (
+        ("PAUSED", "ERROR"),
+        {
+            "status": "ARMED",
+            "paused_by": None,
+            "status_reason": None,
+            "error_count": 0,
+            "last_error": None,
+        },
+    ),
+    "cancel": (ACTIVE, {"status": "CANCELLED", "paused_by": None}),
+}
 
 
 KITE_EXCHANGES = frozenset({"NSE", "BSE", "NFO", "BFO", "CDS", "MCX"})
@@ -198,6 +224,7 @@ class Watchers:
         channel: str = "kite",
         origin: str = MAIN_ORIGIN,
     ) -> dict[str, Any] | str:
+        w = MUSE if origin == MUSE_ORIGIN else MAIN
         symbol = symbol.strip().upper()[:40]
         label = " ".join(label.split())[:140]
         if not symbol or not label or not script.strip():
@@ -229,15 +256,12 @@ class Watchers:
         )
         limit = self._settings.watchers_max_armed
         if armed and int(armed["n"]) >= limit:
-            return (
-                f"Watcher limit reached ({limit} armed). Cancel one on the watchers page first: "
-                f"{self.page_url}"
-            )
+            return w.watcher_limit.replace("{limit}", str(limit)).replace("{page}", self.page_url)
         result = self._runner.run(user_id, script, kind=source.id, keep_files=keeps_files(origin))
         res = parse_result(result.stdout)
         if not res["ok"]:
             return (
-                "Watcher NOT created: the dry run violated the result contract "
+                f"{w.watcher_refused} "
                 f"({res['error']}). Fix the script and call create_watcher again. Output:\n\n"
                 f"{result.text()[:2000]}"
             )
@@ -265,9 +289,9 @@ class Watchers:
                 expires,
             ),
         )
-        note = "Show the user the pageUrl; that is where they pause, resume or cancel."
+        note = w.watcher_created
         if res["met"]:
-            note += " The condition is ALREADY met, so it must reset before the first alert."
+            note += f" {w.watcher_already_met}"
         return {
             "id": wid,
             "status": "ARMED",
@@ -298,33 +322,63 @@ class Watchers:
         )
 
     def list_for(self, user_id: str) -> list[dict[str, Any]]:
-        out = []
-        for r in self.rows_for(user_id):
-            out.append(
-                {
-                    "id": r["id"],
-                    "symbol": r["symbol"],
-                    "label": r["label"],
-                    "status": r["status"],
-                    "statusReason": r["status_reason"],
-                    "pausedBy": r["paused_by"],
-                    "channel": r["channel"],
-                    "market": r["market"],
-                    "checkEveryMinutes": r["check_every_s"] // 60,
-                    "lastCheckedAt": _iso(r["last_checked_at"]),
-                    "lastValue": r["last_value"],
-                    "lastDetail": r["last_detail"],
-                    "lastError": r["last_error"],
-                    "alertCount": r["fired_count"],
-                    "lastAlertAt": _iso(r["last_fired_at"]),
-                    "expiresAt": _iso(r["expires_at"]),
-                    "recentAlerts": [
-                        {"at": _iso(f["fired_at"]), "value": f["value"], "detail": f["detail"]}
-                        for f in self.fires_for(r["id"])
-                    ],
-                }
+        return [self._summary(r) for r in self.rows_for(user_id)]
+
+    def _summary(self, r: Row) -> dict[str, Any]:
+        return {
+            "id": r["id"],
+            "symbol": r["symbol"],
+            "label": r["label"],
+            "status": r["status"],
+            "statusReason": r["status_reason"],
+            "pausedBy": r["paused_by"],
+            "channel": r["channel"],
+            "market": r["market"],
+            "checkEveryMinutes": r["check_every_s"] // 60,
+            "lastCheckedAt": _iso(r["last_checked_at"]),
+            "lastValue": r["last_value"],
+            "lastDetail": r["last_detail"],
+            "lastError": r["last_error"],
+            "alertCount": r["fired_count"],
+            "lastAlertAt": _iso(r["last_fired_at"]),
+            "expiresAt": _iso(r["expires_at"]),
+            "recentAlerts": [
+                {"at": _iso(f["fired_at"]), "value": f["value"], "detail": f["detail"]}
+                for f in self.fires_for(r["id"])
+            ],
+        }
+
+    def change(self, user_id: str, wid: str, action: str) -> tuple[dict[str, Any], str | None]:
+        """Pause, resume or cancel one of the user's watchers: its new state and a note."""
+        allowed, fields = CHANGES[action]
+        row = self._db.one(
+            "SELECT status FROM watchers WHERE id = %s AND user_id = %s", (wid.strip(), user_id)
+        )
+        if row is None:
+            raise ChangeRefused("No alert with this id. list_watchers shows the user's alerts.")
+        status = str(row["status"])
+        if status not in allowed:
+            final = " It has ended for good; create a new alert instead." if status in FINAL else ""
+            raise ChangeRefused(f"This alert is {status}, so it cannot be {_DONE[action]}.{final}")
+        # Guarded on the status just read, so a change made elsewhere meanwhile is not overwritten.
+        cols = ", ".join(f"{k} = %s" for k in fields)
+        updated = self._db.one(
+            f"UPDATE watchers SET {cols}, updated_at = now() "
+            "WHERE id = %s AND user_id = %s AND status = %s RETURNING *",
+            (*fields.values(), wid.strip(), user_id, status),
+        )
+        if updated is None:
+            raise ChangeRefused(
+                "The alert was changed somewhere else just now, so nothing was done. Look at "
+                "list_watchers and ask the user again if needed."
             )
-        return out
+        note = None
+        source = self._channel_of(updated)
+        if action == "resume" and source is not None:
+            reason = self._channels.blocked(source, user_id)
+            if reason is not None:
+                note = f"The alert cannot run yet. {BROKER_REASONS[reason]}"
+        return self._summary(updated), note
 
     def pause_for_broker(self, user_id: str, reason: str) -> int:
         """Pause the watchers that need the broker session; other data sources keep running."""
@@ -479,20 +533,25 @@ class Watchers:
                 broker_down = True
                 continue
             report["checked"] += 1
+            now = self._db.one("SELECT status FROM watchers WHERE id = %s", (row["id"],))
+            if now is None or now["status"] != "ARMED":
+                continue  # the user paused or cancelled it while the check was running
             res = parse_result(result.stdout)
             if not res["ok"]:
                 error = f"{res['error']}; {result.stderr.strip()[-300:]}".strip("; ")
                 count = int(row["error_count"]) + 1
                 if count >= ERROR_ESCALATION:
-                    self._update(
-                        row["id"],
-                        status="ERROR",
-                        status_reason=f"Check failed {count} times in a row. Last error: {error}",
-                        last_error=error,
-                        error_count=count,
-                        last_checked_at=_now(),
+                    report["errored"] += self._db.execute(
+                        "UPDATE watchers SET status = 'ERROR', status_reason = %s, "
+                        "last_error = %s, error_count = %s, last_checked_at = now(), "
+                        "updated_at = now() WHERE id = %s AND status = 'ARMED'",
+                        (
+                            f"Check failed {count} times in a row. Last error: {error}",
+                            error,
+                            count,
+                            row["id"],
+                        ),
                     )
-                    report["errored"] += 1
                 else:
                     self._update(
                         row["id"], last_error=error, error_count=count, last_checked_at=_now()
@@ -526,6 +585,9 @@ class Watchers:
                 fields["fired_count"] = int(row["fired_count"]) + 1
                 report["fired"] += 1
             self._update(row["id"], **fields)
+
+
+_DONE = {"pause": "paused", "resume": "resumed", "cancel": "cancelled"}
 
 
 def _iso(value: datetime | None) -> str | None:

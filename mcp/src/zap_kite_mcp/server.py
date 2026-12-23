@@ -64,8 +64,15 @@ from .oauth import LoginExpired, OAuthProvider, Resolver
 from .runner import Runner
 from .sessions import MarketSessions
 from .stock_list import StockList
-from .watchers import BROKER_REASONS, MAIN_ORIGIN, MUSE_ORIGIN, Watchers, keeps_files
-from .wording import MAIN, MUSE, Wording
+from .watchers import BROKER_REASONS, MAIN_ORIGIN, MUSE_ORIGIN, ChangeRefused, Watchers, keeps_files
+from .wording import (
+    CANCEL_WATCHER_DESCRIPTION,
+    MAIN,
+    MUSE,
+    PAUSE_WATCHER_DESCRIPTION,
+    RESUME_WATCHER_DESCRIPTION,
+    Wording,
+)
 
 log = logging.getLogger("zap_kite_mcp")
 
@@ -262,6 +269,12 @@ class WatcherCreated(TypedDict):
     created: bool
     error: str | None
     watcher: dict[str, Any] | None
+
+
+class WatcherChanged(TypedDict):
+    watcher: dict[str, Any]
+    note: str | None
+    pageUrl: str
 
 
 class WatcherList(TypedDict):
@@ -626,9 +639,10 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
         if user_id is None:
             raise ToolError(NOT_SIGNED_IN)
         rows = await anyio.to_thread.run_sync(app.watchers.list_for, user_id)
-        return WatcherList(
-            watchers=rows, pageUrl=s.app_url, managing="page only; you cannot modify watchers"
-        )
+        return WatcherList(watchers=rows, pageUrl=s.app_url, managing=w.watcher_managing)
+
+    if not main_address:
+        _change_tools(server, app, subject)
 
     def page(title: str, body: str, status: int = 200) -> HTMLResponse:
         return HTMLResponse(pages.shell(title, body, s.app_url), status_code=status)
@@ -722,6 +736,61 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
     if main_address:
         _main_address_routes(server, app)
     return server
+
+
+def _change_tools(server: KiteServer, app: App, subject: Callable[[], str | None]) -> None:
+    """Pause, resume and cancel a watcher. On the main address this is done on the website."""
+
+    async def change(action: str, watcher_id: str) -> WatcherChanged:
+        user_id = subject()
+        if user_id is None:
+            raise ToolError(NOT_SIGNED_IN)
+        try:
+            watcher, note = await anyio.to_thread.run_sync(
+                app.watchers.change, user_id, watcher_id, action
+            )
+        except ChangeRefused as e:
+            raise ToolError(str(e)) from None
+        return WatcherChanged(watcher=watcher, note=note, pageUrl=app.settings.app_url)
+
+    def hints(title: str, *, final: bool = False) -> ToolAnnotations:
+        return ToolAnnotations(
+            title=title,
+            read_only_hint=False,
+            destructive_hint=final,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+
+    @server.tool(
+        name="pause_watcher",
+        title="Pause an alert",
+        description=PAUSE_WATCHER_DESCRIPTION,
+        annotations=hints("Pause an alert"),
+        meta=OAUTH_SCHEME,
+    )
+    async def pause_watcher(watcher_id: str) -> WatcherChanged:
+        return await change("pause", watcher_id)
+
+    @server.tool(
+        name="resume_watcher",
+        title="Resume an alert",
+        description=RESUME_WATCHER_DESCRIPTION,
+        annotations=hints("Resume an alert"),
+        meta=OAUTH_SCHEME,
+    )
+    async def resume_watcher(watcher_id: str) -> WatcherChanged:
+        return await change("resume", watcher_id)
+
+    @server.tool(
+        name="cancel_watcher",
+        title="Cancel an alert",
+        description=CANCEL_WATCHER_DESCRIPTION,
+        annotations=hints("Cancel an alert", final=True),
+        meta=OAUTH_SCHEME,
+    )
+    async def cancel_watcher(watcher_id: str) -> WatcherChanged:
+        return await change("cancel", watcher_id)
 
 
 def _main_address_routes(server: KiteServer, app: App) -> None:

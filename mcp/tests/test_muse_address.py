@@ -458,7 +458,7 @@ APPROVED_TEXT = (
 )
 OLD_WORDING = re.compile(r"run_python|workspace|files persist|this thread|/nse\b", re.IGNORECASE)
 COMMANDS = re.compile(
-    r"\b(NEVER|ALWAYS|MUST|ONLY|ASK|(?<!Watcher )NOT|canNOT|ONCE|CHEAP|BEFORE|IMPORTANT|EMAILS)\b"
+    r"\b(NEVER|ALWAYS|MUST|ONLY|ASK|NOT|canNOT|ONCE|CHEAP|BEFORE|IMPORTANT|EMAILS)\b"
 )
 
 
@@ -501,8 +501,26 @@ def shown_texts(h: Harness) -> dict[str, str]:
     call("empty script", TOOL, code=" ", channel="kite")
     call("alert, unknown source", "create_watcher", channel="zzz", **alert)
     call("alerts", "list_watchers")
+    for action in ("pause", "resume", "cancel"):
+        call(f"{action}, unknown alert", f"{action}_watcher", watcher_id="none")
+    h.app.db.execute(
+        "INSERT INTO watchers (id, user_id, symbol, label, script, market, check_every_s, status, "
+        "expires_at) SELECT 'w' || n, %s, 'X', 'x', 'x', 'NSE', 60, 'ARMED', "
+        "now() + interval '1 day' FROM generate_series(1, 10) n",
+        (user_id_of(h),),
+    )
+    call("alert, too many", "create_watcher", channel="kite", **alert)
+    call("pause", "pause_watcher", watcher_id="w1")
+    call("pause again", "pause_watcher", watcher_id="w1")
+    call("resume", "resume_watcher", watcher_id="w1")
+    call("cancel", "cancel_watcher", watcher_id="w1")
+    call("resume cancelled", "resume_watcher", watcher_id="w1")
+    h.app.db.execute("DELETE FROM watchers")
     if sys.platform == "linux":
         call("alert, wrong output", "create_watcher", channel="kite", **alert)
+        good = {**alert, "script": 'print(\'{"met": true, "value": 1}\')'}
+        call("alert, created", "create_watcher", channel="kite", **good)
+        assert "true right now" in seen["alert, created"]
         call("too much output", TOOL, code="print('x' * 5_000_000)", channel="kite")
         assert "output truncated" in seen["too much output"]
         call("failing script", TOOL, code="import zapkite as z\nz.nope()", channel="kite")
@@ -519,6 +537,9 @@ def test_tools_and_approved_text(h: Harness) -> None:
         "auth_status",
         "create_watcher",
         "list_watchers",
+        "pause_watcher",
+        "resume_watcher",
+        "cancel_watcher",
     }
     tool = specs[TOOL]
     assert tool["title"] == tool["annotations"]["title"] == "Analyse markets and your portfolio"

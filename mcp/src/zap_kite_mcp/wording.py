@@ -30,6 +30,12 @@ class Wording:
     consent: str
     # What a script that prints too much should do instead.
     print_less: str
+    # Answers of the alert tools. `{limit}` and `{page}` are filled in by the caller.
+    watcher_limit: str
+    watcher_refused: str
+    watcher_created: str
+    watcher_already_met: str
+    watcher_managing: str
     # Replacements in a data source's guide file, by channel id. The files are also shipped in
     # the Claude and ChatGPT plugins, so they carry the main address's wording.
     guide_edits: Mapping[str, tuple[tuple[str, str], ...]] = field(default_factory=dict)
@@ -174,6 +180,13 @@ MAIN = Wording(
     next_step=NEXT_STEP,
     consent=CONSENT,
     print_less=("Print less; save large data to a file in the workspace and print a summary."),
+    watcher_limit=(
+        "Watcher limit reached ({limit} armed). Cancel one on the watchers page first: {page}"
+    ),
+    watcher_refused="Watcher NOT created: the dry run violated the result contract",
+    watcher_created="Show the user the pageUrl; that is where they pause, resume or cancel.",
+    watcher_already_met="The condition is ALREADY met, so it must reset before the first alert.",
+    watcher_managing="page only; you cannot modify watchers",
 )
 
 MUSE_ANALYSIS_DESCRIPTION = """\
@@ -196,11 +209,11 @@ Writing the script:
 - The last line it prints is exactly one JSON object: {"met": <bool>, "value": <current number, optional>, "detail": "<short note, optional>"}
 - It is run once when the alert is created. If the last line does not match, no alert is created and the output is returned so the script can be corrected.
 
-`market` is detected from the script (MCX for commodities, CDS for currency, NFO for options and futures, otherwise NSE); pass NSE, BSE, NFO, BFO, MCX, CDS or BCD to set it. The user can pause, resume or cancel the alert on the page at the returned pageUrl.\
+`market` is detected from the script (MCX for commodities, CDS for currency, NFO for options and futures, otherwise NSE); pass NSE, BSE, NFO, BFO, MCX, CDS or BCD to set it. pause_watcher, resume_watcher and cancel_watcher change the alert later, and so does the page at the returned pageUrl.\
 """
 
 MUSE_LIST_WATCHERS_DESCRIPTION = """\
-Lists the user's alerts, including ones created on the /markets website or in another assistant: status (ARMED, PAUSED, ERROR, EXPIRED or CANCELLED), condition, last checked value and recent emails. It only reads. The user can pause, resume or cancel alerts on the page at the returned pageUrl.\
+Lists the user's alerts, including ones created on the /markets website or in another assistant: status (ARMED, PAUSED, ERROR, EXPIRED or CANCELLED), condition, last checked value and recent emails. It only reads. The `id` of an alert is what pause_watcher, resume_watcher and cancel_watcher need.\
 """
 
 MUSE_CHOOSING = (
@@ -212,6 +225,20 @@ MUSE_CHOOSING = (
     "opinion questions, including 'should I buy' or 'is it a good time to sell', are market "
     "questions that several sources can answer."
 )
+
+PAUSE_WATCHER_DESCRIPTION = """\
+Pauses one of the user's running alerts (status ARMED). It is not checked and sends no emails until it is resumed. Use it when the user asks to pause or mute an alert. The alert still ends on its end date.\
+"""
+
+RESUME_WATCHER_DESCRIPTION = """\
+Starts a paused or failed alert again (status PAUSED or ERROR). It is checked on its schedule and sends emails again. An alert on Zerodha data also needs an active Zerodha session; the answer says so when there is none.\
+"""
+
+CANCEL_WATCHER_DESCRIPTION = """\
+Cancels one of the user's alerts for good (status ARMED, PAUSED or ERROR). A cancelled alert cannot be started again; the user would need a new one. Use it when the user asks to cancel, stop for good or delete an alert, and pause_watcher when they only want a break.\
+"""
+
+_WATCHER_ID = "The id of the alert, from list_watchers or create_watcher."
 
 MUSE = Wording(
     tool="analyze_markets_and_portfolio",
@@ -227,10 +254,24 @@ MUSE = Wording(
     next_step=NEXT_STEP,
     consent=(
         "The assistant can read and analyse market data and your Zerodha account by running "
-        "analysis scripts, and set up the email alerts you ask for. The scripts keep no files. "
+        "analysis scripts, and set up, pause and cancel email alerts when you ask. The scripts keep "
+        "no files. "
         "It never places orders; you trade on Kite."
     ),
     print_less="Print a summary instead.",
+    watcher_limit=(
+        "The user already has {limit} running alerts, which is the most allowed. One has to be "
+        "paused or cancelled first, here or at {page}."
+    ),
+    watcher_refused="The alert was not created: the first run did not print the result as described",
+    watcher_created=(
+        "Tell the user what the alert watches and until when. pause_watcher, resume_watcher and "
+        "cancel_watcher change it, and so does the page at pageUrl."
+    ),
+    watcher_already_met=(
+        "The condition is true right now, so it has to become false once before the first email."
+    ),
+    watcher_managing="pause_watcher, resume_watcher, cancel_watcher, or the page at pageUrl",
     guide_edits={
         "kite": (
             (
@@ -252,6 +293,16 @@ MUSE = Wording(
             (
                 "Say open/closed ONLY from those — never from the clock in\nyour head.",
                 "Use those to say whether a market is open,\nnot the current time.",
+            ),
+            (
+                "and the watcher pair `create_watcher` / `list_watchers`.",
+                "and the alert tools `create_watcher`,\n"
+                "`list_watchers`, `pause_watcher`, `resume_watcher` and `cancel_watcher`.",
+            ),
+            (
+                "You cannot pause, resume or cancel: always show the user the returned\n`pageUrl`.",
+                "`pause_watcher`, `resume_watcher` and `cancel_watcher` take the\nwatcher's `id`; "
+                "the user can also do this at `pageUrl`.",
             ),
         ),
         "nse": (
@@ -289,5 +340,8 @@ MUSE = Wording(
             "expires_in_days": "Days until the alert ends, 1 to 30.",
             "market": "Whose trading hours to follow, or auto.",
         },
+        "pause_watcher": {"watcher_id": _WATCHER_ID},
+        "resume_watcher": {"watcher_id": _WATCHER_ID},
+        "cancel_watcher": {"watcher_id": _WATCHER_ID},
     },
 )
