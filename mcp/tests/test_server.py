@@ -165,7 +165,7 @@ class FakeSlashApi:
 
 
 class Harness:
-    def __init__(self, tmp: Path, *, muse: str = "path") -> None:
+    def __init__(self, tmp: Path, *, muse: str = "path", muse_calls: int = 1000) -> None:
         """`muse`: the second address is a "path", a "host" of its own, or "off"."""
         self.port = _free_port()
         self.base = f"http://127.0.0.1:{self.port}"
@@ -197,6 +197,7 @@ class Harness:
             "OPENAI_APPS_CHALLENGE_TOKEN": CHALLENGE_TOKEN,
             "SLASH_API_URL": "https://slash-api.test",
             "SLASH_API_JWT_SECRET": NSE_SECRET,
+            "MUSE_USER_CALLS_PER_MINUTE": str(muse_calls),
             "ZAP_KITE_MCP_MUSE_URL": "" if muse == "off" else self.muse,
         }
         self._old = {k: os.environ.get(k) for k in env}
@@ -740,10 +741,12 @@ def _authorize(
     )
 
 
-def _login(web: httpx.Client, auth: httpx.Response) -> dict[str, list[str]]:
+def _login(web: httpx.Client, auth: httpx.Response, access: str = "manage") -> dict[str, list[str]]:
     assert auth.status_code == 302, auth.text
     txn = parse_qs(urlparse(auth.headers["location"]).query)["txn"][0]
-    assert web.post("/login/email", data={"txn": txn, "email": DEV_EMAIL}).status_code == 200
+    # Only the second address asks what the assistant may do; the main one ignores the field.
+    asked = web.post("/login/email", data={"txn": txn, "email": DEV_EMAIL, "access": access})
+    assert asked.status_code == 200, asked.text
     r = web.post("/login/otp", data={"txn": txn, "code": DEV_CODE})
     assert r.status_code == 302, r.text
     return parse_qs(urlparse(r.headers["location"]).query)

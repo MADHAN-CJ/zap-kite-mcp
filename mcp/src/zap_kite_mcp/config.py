@@ -10,6 +10,13 @@ DEFAULT_PORT = 8019
 DEFAULT_PUBLIC_URL = f"http://127.0.0.1:{DEFAULT_PORT}"
 MIN_SECRET_LEN = 32
 SCOPE = "kite:read"
+# What a sign-in on the second address can allow.
+MUSE_READ_SCOPE = "markets:read"
+MUSE_ALERTS_SCOPE = "alerts:write"
+
+# The address a watcher or a login was made on. Nothing made on the second address keeps files.
+MAIN_ORIGIN = "main"
+MUSE_ORIGIN = "muse"
 
 
 class ConfigError(RuntimeError):
@@ -79,6 +86,8 @@ class Settings:
     # and its own limit on scripts running at once. Empty = the address is off.
     muse_url: str
     muse_max_concurrent_runs: int
+    # Tool calls one user may make per minute on the second address.
+    muse_user_calls_per_minute: int
     # Where the MCP endpoint is, right after public_url.
     mcp_path: str = "/"
 
@@ -195,4 +204,5 @@ def load_settings() -> Settings:
         slash_api_jwt_secret=slash_api[1],
         muse_url=_muse_url(public_url),
         muse_max_concurrent_runs=_int("MUSE_MAX_CONCURRENT_RUNS", 2),
+        muse_user_calls_per_minute=_int("MUSE_USER_CALLS_PER_MINUTE", 30),
     )

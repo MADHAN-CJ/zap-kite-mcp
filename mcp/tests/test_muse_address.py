@@ -34,7 +34,6 @@ from .test_server import (
     DEV_EMAIL,
     Harness,
     Mcp,
-    _authorize,
     _db_available,
     _login,
     _pkce,
@@ -42,6 +41,7 @@ from .test_server import (
     oauth_login,
     user_id_of,
 )
+from .test_server import _authorize as _authorize_with
 
 TOOL = "analyze_markets_and_portfolio"
 
@@ -67,6 +67,13 @@ def _web(base: str) -> httpx.Client:
     return httpx.Client(base_url=base, follow_redirects=False, timeout=10)
 
 
+def _authorize(web: httpx.Client, *args: str, **extra: str) -> httpx.Response:
+    """Ask for everything the address offers, as a host does that follows its metadata."""
+    if web.base_url.host == "localhost" or "/muse" in str(web.base_url):
+        extra.setdefault("scope", "markets:read alerts:write")
+    return _authorize_with(web, *args, **extra)
+
+
 def _register(base: str, method: str = "none") -> dict[str, Any]:
     r = _web(base).post(
         "/register",
@@ -82,10 +89,13 @@ def _register(base: str, method: str = "none") -> dict[str, Any]:
     return client
 
 
-def _code(base: str, client_id: str, **extra: str) -> tuple[dict[str, list[str]], str]:
+def _code(
+    base: str, client_id: str, access: str = "manage", **extra: str
+) -> tuple[dict[str, list[str]], str]:
     verifier, challenge = _pkce()
     web = _web(base)
-    return _login(web, _authorize(web, client_id, CIMD_REDIRECT, challenge, **extra)), verifier
+    started = _authorize(web, client_id, CIMD_REDIRECT, challenge, **extra)
+    return _login(web, started, access), verifier
 
 
 def _exchange(base: str, client_id: str, code: str, verifier: str, **extra: str) -> httpx.Response:
@@ -149,7 +159,10 @@ def test_own_sign_in_metadata(h: Harness) -> None:
     assert _web(h.muse).get("/.well-known/oauth-authorization-server").json() == meta
     for key in ("authorization_endpoint", "token_endpoint", "registration_endpoint"):
         assert meta[key].startswith(f"{h.muse}/"), key
-    assert meta["scopes_supported"] == ["kite:read"]
+    assert meta["scopes_supported"] == ["markets:read", "alerts:write"]
+    assert resource["scopes_supported"] == ["markets:read", "alerts:write"]
+    assert meta["revocation_endpoint"] == f"{h.muse}/revoke"
+    assert "none" in meta["revocation_endpoint_auth_methods_supported"]
     assert meta["client_id_metadata_document_supported"] is True
     assert meta["grant_types_supported"] == ["authorization_code", "refresh_token"]
     assert "userinfo_endpoint" not in meta
@@ -254,7 +267,8 @@ def test_login_pages_stay_on_the_address(h: Harness) -> None:
     assert location.startswith(f"{h.muse}/login?")
     txn = parse_qs(urlparse(location).query)["txn"][0]
     assert f'action="{h.muse}/login/email"' in web.get(location).text
-    page = web.post("/login/email", data={"txn": txn, "email": DEV_EMAIL}).text
+    asked = {"txn": txn, "email": DEV_EMAIL, "access": "read"}
+    page = web.post("/login/email", data=asked).text
     assert f'action="{h.muse}/login/otp"' in page
 
 
@@ -501,6 +515,12 @@ def shown_texts(h: Harness) -> dict[str, str]:
     call("empty script", TOOL, code=" ", channel="kite")
     call("alert, unknown source", "create_watcher", channel="zzz", **alert)
     call("alerts", "list_watchers")
+    reader = Mcp(h.muse, sign_in(h.muse, access="read")["access_token"])
+    seen["read only"] = reader.tool("pause_watcher", watcher_id="none")[0]
+    seen["too many calls"], seen["busy"] = MUSE.too_many_calls, MUSE.busy
+    asked = _authorize(web, CIMD_CLIENT_ID, CIMD_REDIRECT, _pkce()[1]).headers["location"]
+    txn = parse_qs(urlparse(asked).query)["txn"][0]
+    seen["no choice made"] = web.post("/login/email", data={"txn": txn, "email": "x@y.z"}).text
     for action in ("pause", "resume", "cancel"):
         call(f"{action}, unknown alert", f"{action}_watcher", watcher_id="none")
     h.app.db.execute(

@@ -8,17 +8,19 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
 
+import psycopg
+
 from zapkite.config import IST
 from zapkite.markets import HOURS, hours_for, is_open
 
 from .broker import Broker, Creds
 from .channels import Channel, Channels, UnknownChannel
-from .config import Settings
+from .config import MAIN_ORIGIN, MUSE_ORIGIN, Settings
 from .db import Database, Row
 from .emails import session_paused, watcher_alert
 from .identity import Identity
 from .mail import Mailer
-from .notifications import app_delivery_enabled, wake_app_delivery
+from .notifications import app_delivery_enabled, delete_app_records, wake_app_delivery
 from .pages import LOGOMARK_PATHS
 from .runner import Runner
 from .wording import MAIN, MUSE
@@ -52,11 +54,6 @@ BROKER_REASONS = {
     ),
     "disconnected": "Zerodha is disconnected. Log in again in the /markets app, then resume.",
 }
-
-
-# The address a watcher was created on. Nothing made on the second address keeps files.
-MAIN_ORIGIN = "main"
-MUSE_ORIGIN = "muse"
 
 
 def keeps_files(origin: str) -> bool:
@@ -257,7 +254,14 @@ class Watchers:
         limit = self._settings.watchers_max_armed
         if armed and int(armed["n"]) >= limit:
             return w.watcher_limit.replace("{limit}", str(limit)).replace("{page}", self.page_url)
-        result = self._runner.run(user_id, script, kind=source.id, keep_files=keeps_files(origin))
+        result = self._runner.run(
+            user_id,
+            script,
+            w.script_limit_s,
+            kind=source.id,
+            keep_files=keeps_files(origin),
+            max_timeout_s=w.script_limit_s,
+        )
         res = parse_result(result.stdout)
         if not res["ok"]:
             return (
@@ -380,6 +384,34 @@ class Watchers:
                 note = f"The alert cannot run yet. {BROKER_REASONS[reason]}"
         return self._summary(updated), note
 
+    def delete_disconnected(self, user_id: str | None = None) -> int:
+        """Delete what was made on the second address by users who have no login there any more:
+        the watchers with their emails and history. A login ends when the user disconnects or
+        does not renew it in time (oauth.REFRESH_TTL_S)."""
+        gone = (
+            "origin = %s AND (%s::uuid IS NULL OR user_id = %s::uuid) AND NOT EXISTS ("
+            "SELECT 1 FROM oauth_tokens t WHERE t.kind = 'refresh' AND NOT t.revoked "
+            "AND t.expires_at > now() AND t.data->>'origin' = %s "
+            "AND t.data->>'subject' = watchers.user_id::text)"
+        )
+        params = (MUSE_ORIGIN, user_id, user_id, MUSE_ORIGIN)
+        # On its own first: no more emails, even if deleting fails and has to be repeated.
+        self._db.execute(
+            "UPDATE watchers SET status = 'CANCELLED', paused_by = NULL, updated_at = now() "
+            f"WHERE status = ANY(%s) AND {gone}",
+            (list(ACTIVE), *params),
+        )
+        with self._db.connection() as conn, conn.transaction():
+            rows = conn.execute(
+                f"DELETE FROM watchers WHERE {gone} RETURNING id", params
+            ).fetchall()
+            ids = [str(r["id"]) for r in rows]
+            if ids:
+                delete_app_records(conn, ids)
+        if ids:
+            log.info("deleted %d watchers of disconnected users", len(ids))
+        return len(ids)
+
     def pause_for_broker(self, user_id: str, reason: str) -> int:
         """Pause the watchers that need the broker session; other data sources keep running."""
         return self._db.execute(
@@ -405,6 +437,10 @@ class Watchers:
 
     def sweep(self, force: bool = False, min_gap_minutes: int | None = None) -> dict[str, Any]:
         """One sweeper tick: retry unsent emails, expire, run due checks per user, mail expiries."""
+        try:
+            self.delete_disconnected()
+        except psycopg.Error as e:
+            log.error("data of disconnected users not deleted, trying again: %s", e)
         self._app_delivery = app_delivery_enabled(self._db)
         open_markets = {m for m in MARKETS if self._is_open(m)}
         report: dict[str, Any] = {

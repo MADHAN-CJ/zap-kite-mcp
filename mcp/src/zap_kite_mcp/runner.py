@@ -111,6 +111,7 @@ class Runner:
         kind: str = "kite",
         print_less: str = MAIN.print_less,
         keep_files: bool = True,
+        max_timeout_s: int | None = None,
     ) -> RunResult:
         """Execute `code` in a namespace sandbox with only this user's workspace, or, without
         `keep_files`, with an empty folder that ends with the run.
@@ -118,13 +119,14 @@ class Runner:
         `kind` picks the gateway and library: "kite" (zapkite, the user's Kite session) or
         "nse" (slashnse, the NSE data API). The run token stays in the host-side bridge, is
         scoped to that gateway, and is revoked when the run ends. `print_less` is the advice
-        added to output that was cut off.
+        added to output that was cut off, `max_timeout_s` a lower time limit than the server's.
         """
         if kind not in ("kite", "nse"):
             raise ValueError(f"Unknown run kind {kind!r}")
         gateway, libraries = (NSE, (slashnse,)) if kind == "nse" else (KITE, (zapkite,))
         s = self._settings
-        timeout = max(1, min(int(timeout_s or s.script_timeout_s), s.script_max_timeout_s))
+        longest = min(max_timeout_s or s.script_max_timeout_s, s.script_max_timeout_s)
+        timeout = max(1, min(int(timeout_s or s.script_timeout_s), longest))
         ws = self.workspace(user_id) if keep_files else None
         self._sandbox.check_available()
         env, shared = self._env(kind), None
@@ -184,10 +186,10 @@ class Runner:
         stdout, t1 = out.text(print_less)
         stderr, t2 = err.text(print_less)
         if timed_out:
-            note = (
-                f"[timed out after {timeout}s and was killed. Fetch less, or pass a larger "
-                f"timeout_seconds (max {s.script_max_timeout_s}).]"
-            )
+            advice = "Fetch less"
+            if max_timeout_s is None:
+                advice += f", or pass a larger timeout_seconds (max {longest})"
+            note = f"[timed out after {timeout}s and was killed. {advice}.]"
             stderr = f"{stderr}\n{note}" if stderr else note
         return RunResult(
             stdout=stdout,

@@ -31,7 +31,7 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from psycopg.types.json import Jsonb
 from pydantic import AnyUrl
 
-from .config import SCOPE, Settings
+from .config import MUSE_ALERTS_SCOPE, MUSE_ORIGIN, MUSE_READ_SCOPE, SCOPE, Settings
 from .crypto import token_hash
 from .db import Database
 
@@ -134,7 +134,8 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
 
     A `dedicated` provider signs users in for one second address (`settings.public_url`). Both
     addresses share the tables, so everything minted here is bound to this address: a sign-in,
-    code or token of one address is refused by the other.
+    code or token of one address is refused by the other. There the user picks on the sign-in
+    page whether the connection may also manage alerts.
     """
 
     def __init__(
@@ -148,7 +149,10 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
     ) -> None:
         self._settings = settings
         self._dedicated = dedicated
-        self.scopes: tuple[str, ...] = (SCOPE,) if dedicated else ALL_SCOPES
+        self.read_scope = MUSE_READ_SCOPE if dedicated else SCOPE
+        self.scopes: tuple[str, ...] = (
+            (MUSE_READ_SCOPE, MUSE_ALERTS_SCOPE) if dedicated else ALL_SCOPES
+        )
         self._db = db
         # An injected client (tests) is used as given; ours connects to the vetted address.
         self._pin = http is None
@@ -261,9 +265,10 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         if not self._may_request(resource):
             raise AuthorizeError("invalid_target", "This server does not serve that resource.")
         txn = secrets.token_urlsafe(24)
-        scopes = list(params.scopes or [])
-        if SCOPE not in scopes:
-            scopes.insert(0, SCOPE)
+        # A client that asks for nothing in particular leaves the choice to the user.
+        scopes = list(params.scopes or (self.scopes if self._dedicated else ()))
+        if self.read_scope not in scopes:
+            scopes.insert(0, self.read_scope)
         payload = {
             "client_id": client.client_id,
             "state": params.state,
@@ -332,11 +337,14 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             (token_hash(refresh_token.token),),
         )
         if row is None:
-            raise LoginExpired("refresh token unknown")
-        self._db.execute("UPDATE oauth_tokens SET revoked = true WHERE pair = %s", (row["pair"],))
+            raise TokenError("invalid_grant", "This login was disconnected.")
         data = row["data"]
         return self._issue(
-            client.client_id, data["subject"], scopes or data["scopes"], data.get("resource")
+            client.client_id,
+            data["subject"],
+            scopes or data["scopes"],
+            data.get("resource"),
+            replaces=row["pair"],
         )
 
     def _accepted_resources(self) -> list[str]:
@@ -447,8 +455,27 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             (token_hash(token.token),),
         )
 
+    def disconnect(self, client_id: str, token: str) -> str | None:
+        """End the login that `token` belongs to and return its user, or None if there is none.
+
+        An access token that has expired still names its login. A token that a renewal has
+        replaced is only cleaned up; the login goes on with the new ones.
+        """
+        row = self._db.one(
+            "DELETE FROM oauth_tokens WHERE pair IN (SELECT pair FROM oauth_tokens "
+            "WHERE token_hash = %s AND data->>'client_id' = %s "
+            "AND data->>'origin' = %s) RETURNING data->>'subject' AS subject",
+            (token_hash(token), client_id, MUSE_ORIGIN),
+        )
+        return str(row["subject"]) if row else None
+
     def _issue(
-        self, client_id: str, subject: str, scopes: list[str], resource: str | None
+        self,
+        client_id: str,
+        subject: str,
+        scopes: list[str],
+        resource: str | None,
+        replaces: str | None = None,
     ) -> OAuthToken:
         access, refresh, pair = (
             secrets.token_urlsafe(32),
@@ -457,23 +484,40 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         )
         # Every new token carries an audience; a client that sent none gets this server's.
         resource = resource or self._settings.mcp_url
-        data = Jsonb(
-            {"client_id": client_id, "subject": subject, "scopes": scopes, "resource": resource}
-        )
-        self._db.execute(
-            "INSERT INTO oauth_tokens (token_hash, kind, data, pair, expires_at) VALUES "
-            "(%s, 'access', %s, %s, %s), (%s, 'refresh', %s, %s, %s)",
-            (
-                token_hash(access),
-                data,
-                pair,
-                _ts(ACCESS_TTL_S),
-                token_hash(refresh),
-                data,
-                pair,
-                _ts(REFRESH_TTL_S),
-            ),
-        )
+        fields = {
+            "client_id": client_id,
+            "subject": subject,
+            "scopes": scopes,
+            "resource": resource,
+        }
+        if self._dedicated:
+            fields["origin"] = MUSE_ORIGIN
+        data = Jsonb(fields)
+        # In one step, so that a user who renews is never seen without a login. A login that was
+        # disconnected meanwhile has no old tokens left to replace.
+        with self._db.connection() as conn, conn.transaction():
+            alive = replaces is None or bool(
+                conn.execute(
+                    "UPDATE oauth_tokens SET revoked = true WHERE pair = %s", (replaces,)
+                ).rowcount
+            )
+            if alive:
+                conn.execute(
+                    "INSERT INTO oauth_tokens (token_hash, kind, data, pair, expires_at) VALUES "
+                    "(%s, 'access', %s, %s, %s), (%s, 'refresh', %s, %s, %s)",
+                    (
+                        token_hash(access),
+                        data,
+                        pair,
+                        _ts(ACCESS_TTL_S),
+                        token_hash(refresh),
+                        data,
+                        pair,
+                        _ts(REFRESH_TTL_S),
+                    ),
+                )
+        if not alive:
+            raise TokenError("invalid_grant", "This login was disconnected.")
         self._db.execute("DELETE FROM oauth_tokens WHERE expires_at < now() - interval '1 day'")
         self._db.execute("DELETE FROM oauth_txns WHERE expires_at < now()")
         self._db.execute("DELETE FROM oauth_codes WHERE expires_at < now()")
@@ -528,6 +572,24 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
     def txn_set_email(self, txn_id: str, email: str) -> None:
         self._db.execute("UPDATE oauth_txns SET email = %s WHERE txn_id = %s", (email, txn_id))
 
+    def txn_offers_alerts(self, t: dict[str, Any]) -> bool:
+        """Did the client ask for enough that the user has a choice to make?"""
+        return MUSE_ALERTS_SCOPE in t["scopes"]
+
+    def txn_set_access(self, txn_id: str, *, alerts: bool) -> None:
+        """Record what the user allowed. `finish_login` never grants more than was asked for."""
+        granted = [MUSE_READ_SCOPE, *([MUSE_ALERTS_SCOPE] if alerts else [])]
+        self._db.execute(
+            "UPDATE oauth_txns SET params = params || %s WHERE txn_id = %s",
+            (Jsonb({"granted": granted}), txn_id),
+        )
+
+    def _granted(self, t: dict[str, Any]) -> list[str]:
+        if not self._dedicated:
+            return list(t["scopes"])
+        allowed = t.get("granted") or [self.read_scope]
+        return [scope for scope in allowed if scope in t["scopes"]]
+
     def finish_login(self, txn_id: str, user_id: str) -> str:
         """Mint the authorization code for a verified user and return the client redirect URL."""
         t = self.txn(txn_id)
@@ -538,7 +600,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         code = secrets.token_urlsafe(32)
         model = AuthorizationCode(
             code=code,
-            scopes=t["scopes"],
+            scopes=self._granted(t),
             expires_at=int(_ts(CODE_TTL_S).timestamp()),
             client_id=t["client_id"],
             code_challenge=t["code_challenge"],

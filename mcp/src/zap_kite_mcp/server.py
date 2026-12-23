@@ -4,10 +4,11 @@ import argparse
 import contextlib
 import json
 import logging
+import math
 import sys
 import threading
 from collections.abc import AsyncIterator, Callable
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict
@@ -15,17 +16,23 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 import anyio
 import httpx
+import psycopg
 import uvicorn
 from dotenv import load_dotenv
 from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.middleware.client_auth import AuthenticationError, ClientAuthenticator
 from mcp.server.auth.provider import ProviderTokenVerifier
-from mcp.server.auth.routes import build_metadata, cors_middleware
+from mcp.server.auth.routes import (
+    build_metadata,
+    cors_middleware,
+    create_protected_resource_routes,
+)
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
 from mcp.types import Tool as MCPTool
-from mcp.types import ToolAnnotations
 from starlette.applications import Starlette
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import Request
@@ -52,11 +59,20 @@ from .channels import (
     broker_message,
     steering_hint,
 )
-from .config import SCOPE, ConfigError, Settings, load_settings
+from .config import (
+    MAIN_ORIGIN,
+    MUSE_ALERTS_SCOPE,
+    MUSE_ORIGIN,
+    SCOPE,
+    ConfigError,
+    Settings,
+    load_settings,
+)
 from .db import Database
 from .gateway import MARKET_STATUS_PATH, Gateway, RunTokens
 from .gateway import READ_PATHS as KITE_READ_PATHS
 from .identity import Identity, IdentityError
+from .limits import Busy, CallLimit, RunSlots
 from .mail import Mailer
 from .nse_gateway import READ_PATHS as NSE_READ_PATHS
 from .nse_gateway import NseGateway
@@ -64,12 +80,14 @@ from .oauth import LoginExpired, OAuthProvider, Resolver
 from .runner import Runner
 from .sessions import MarketSessions
 from .stock_list import StockList
-from .watchers import BROKER_REASONS, MAIN_ORIGIN, MUSE_ORIGIN, ChangeRefused, Watchers, keeps_files
+from .watchers import BROKER_REASONS, ChangeRefused, Watchers, keeps_files
 from .wording import (
     CANCEL_WATCHER_DESCRIPTION,
     MAIN,
+    MANAGE_ALERTS,
     MUSE,
     PAUSE_WATCHER_DESCRIPTION,
+    READ_ONLY,
     RESUME_WATCHER_DESCRIPTION,
     Wording,
 )
@@ -289,7 +307,14 @@ class Profile(TypedDict):
     email: NotRequired[str | None]
 
 
-OAUTH_SCHEME = {"securitySchemes": [{"type": "oauth2", "scopes": [SCOPE]}]}
+def oauth_scheme(*scopes: str) -> dict[str, Any]:
+    return {"securitySchemes": [{"type": "oauth2", "scopes": list(scopes)}]}
+
+
+OAUTH_SCHEME = oauth_scheme(SCOPE)
+# How long a call on the second address waits for its script to start, and what it then says.
+MUSE_MAX_WAIT_S = 20
+MUSE_RETRY_S = 30
 PROFILE_TOOL = "profile"
 CHANNEL_TOOLS = ("get_data_source_guide", "create_watcher")
 CHANNEL_ARGUMENT = (
@@ -306,6 +331,17 @@ class KiteServer(MCPServer[Any]):
 
     channel_ids: tuple[str, ...] = ()
     wording: Wording = MAIN
+    # Called with a tool before it runs; raises when this user may not call it now.
+    guard: Callable[[MCPTool], None] | None = None
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
+    ) -> CallToolResult | InputRequiredResult:
+        if self.guard is not None:
+            tool = next((t for t in await super().list_tools() if t.name == name), None)
+            if tool is not None:
+                self.guard(tool)
+        return await super().call_tool(name, arguments, context)
 
     async def list_tools(self) -> list[MCPTool]:
         tools = await super().list_tools()
@@ -388,14 +424,29 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
                 valid_scopes=list(app.provider.scopes),
                 default_scopes=list(app.provider.scopes),
             ),
-            required_scopes=[SCOPE],
+            required_scopes=[app.provider.read_scope],
             validate_token_resource=False,
             identity_assertion_enabled=s.identity_assertion_enabled,
         ),
     )
     server.channel_ids = tuple(c.id for c in served)
     server.wording = w
-    run_gate = anyio.Semaphore(s.max_concurrent_runs)
+    if main_address:
+        read_scheme = write_scheme = OAUTH_SCHEME
+        slots = RunSlots(s.max_concurrent_runs)
+    else:
+        read_scheme = oauth_scheme(app.provider.read_scope)
+        write_scheme = oauth_scheme(app.provider.read_scope, MUSE_ALERTS_SCOPE)
+        slots = RunSlots(s.max_concurrent_runs, per_user=1, max_wait_s=MUSE_MAX_WAIT_S)
+        server.guard = _muse_guard(app)
+
+    @asynccontextmanager
+    async def run_slot(user_id: str) -> AsyncIterator[float]:
+        try:
+            async with slots.slot(user_id) as waited:
+                yield waited
+        except Busy:
+            raise ToolError(w.busy.replace("{seconds}", str(MUSE_RETRY_S))) from None
 
     def subject() -> str | None:
         access = get_access_token()
@@ -411,7 +462,7 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
             destructive_hint=False,
             open_world_hint=False,
         ),
-        meta=OAUTH_SCHEME,
+        meta=read_scheme,
     )
     async def list_data_channels() -> ChannelList:
         user_id = subject()
@@ -429,7 +480,7 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
             destructive_hint=False,
             open_world_hint=False,
         ),
-        meta=OAUTH_SCHEME,
+        meta=read_scheme,
         structured_output=False,
     )
     async def get_data_source_guide(channel: str = "", topic: str = "") -> str:
@@ -473,7 +524,7 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
             idempotent_hint=not keep_files,
             open_world_hint=False,
         ),
-        meta=OAUTH_SCHEME,
+        meta=read_scheme,
         structured_output=False,
     )
     async def run_python(
@@ -500,7 +551,9 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
         timeout = timeout_seconds or s.script_timeout_s
         if _is_openai_host(ctx):
             timeout = min(timeout, s.script_timeout_openai_s)
-        async with run_gate:
+        async with run_slot(user_id) as waited:
+            # Hosts count from the call, so time spent waiting is time the script does not have.
+            longest = w.script_limit_s and max(1, math.ceil(w.script_limit_s - waited))
             result = await anyio.to_thread.run_sync(
                 lambda: app.runner.run(
                     user_id,
@@ -509,6 +562,7 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
                     kind=source.id,
                     print_less=w.print_less,
                     keep_files=keep_files,
+                    max_timeout_s=longest,
                 )
             )
         text = with_market_stamp(
@@ -532,7 +586,7 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
             destructive_hint=False,
             open_world_hint=False,
         ),
-        meta=OAUTH_SCHEME,
+        meta=read_scheme,
     )
     async def auth_status() -> AuthStatus:
         user_id = subject()
@@ -570,7 +624,7 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
                 destructive_hint=False,
                 open_world_hint=False,
             ),
-            meta={**OAUTH_SCHEME, "openai/profile": True},
+            meta={**read_scheme, "openai/profile": True},
         )
         async def profile() -> Profile:
             user_id = subject()
@@ -591,7 +645,7 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
             idempotent_hint=False,
             open_world_hint=True,
         ),
-        meta=OAUTH_SCHEME,
+        meta=write_scheme,
     )
     async def create_watcher(
         symbol: str,
@@ -605,7 +659,7 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
         user_id = subject()
         if user_id is None:
             return WatcherCreated(created=False, error=NOT_SIGNED_IN, watcher=None)
-        async with run_gate:
+        async with run_slot(user_id):
             result = await anyio.to_thread.run_sync(
                 app.watchers.create,
                 user_id,
@@ -632,7 +686,7 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
             destructive_hint=False,
             open_world_hint=False,
         ),
-        meta=OAUTH_SCHEME,
+        meta=read_scheme,
     )
     async def list_watchers() -> WatcherList:
         user_id = subject()
@@ -642,7 +696,8 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
         return WatcherList(watchers=rows, pageUrl=s.app_url, managing=w.watcher_managing)
 
     if not main_address:
-        _change_tools(server, app, subject)
+        _change_tools(server, app, subject, write_scheme)
+        _disconnect_route(server, app)
 
     def page(title: str, body: str, status: int = 200) -> HTMLResponse:
         return HTMLResponse(pages.shell(title, body, s.app_url), status_code=status)
@@ -652,6 +707,15 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
         pages.error_box("Login session expired. Go back to your AI assistant and connect again."),
         400,
     )
+
+    def access_choice(t: dict[str, Any], picked: str) -> str:
+        """What the user can allow, when this address has a choice and the client asked for it."""
+        if not w.access:
+            return ""
+        options = w.access if app.provider.txn_offers_alerts(t) else w.access[:1]
+        if len(options) == 1:
+            picked = options[0][0]
+        return pages.choices("access", "What may the assistant do?", options, picked)
 
     async def requested_by(t: dict[str, Any]) -> str:
         client = await app.provider.get_client(str(t.get("client_id") or ""))
@@ -685,6 +749,7 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
                 w.consent,
                 await requested_by(t),
                 hidden,
+                access_choice(t, ""),
             ),
         )
 
@@ -696,7 +761,10 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
         if t is None:
             return expired_page()
         hidden = pages.hidden("txn", txn_id)
+        picked = str(form.get("access") or "")
         try:
+            if w.access and picked not in (READ_ONLY, MANAGE_ALERTS):
+                raise IdentityError("Choose what the assistant may do.")
             await anyio.to_thread.run_sync(
                 app.identity.request_otp, email, request.headers.get("user-agent", "")
             )
@@ -707,10 +775,13 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
                 w.consent,
                 await requested_by(t) + pages.error_box(str(e)),
                 hidden,
+                access_choice(t, picked),
             )
             return page("Sign in", body, 400)
         norm = email.strip().lower()
         app.provider.txn_set_email(txn_id, norm)
+        if w.access:
+            app.provider.txn_set_access(txn_id, alerts=picked == MANAGE_ALERTS)
         return page("Sign in", pages.otp_form(f"{s.public_url}/login/otp", norm, hidden=hidden))
 
     @server.custom_route("/login/otp", methods=["POST"])
@@ -738,7 +809,64 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
     return server
 
 
-def _change_tools(server: KiteServer, app: App, subject: Callable[[], str | None]) -> None:
+def _muse_guard(app: App) -> Callable[[MCPTool], None]:
+    """What every tool call on the second address has to pass: tools that change something need
+    the user's permission to manage alerts, and nobody may call more often than the limit."""
+    w = app.wording
+    calls = CallLimit(app.settings.muse_user_calls_per_minute)
+
+    def guard(tool: MCPTool) -> None:
+        access = get_access_token()
+        if access is None or not access.subject:
+            raise ToolError(NOT_SIGNED_IN)
+        wait = calls.take(access.subject)
+        if wait:
+            raise ToolError(w.too_many_calls.replace("{seconds}", str(wait)))
+        reads = tool.annotations is not None and tool.annotations.read_only_hint
+        if not reads and MUSE_ALERTS_SCOPE not in access.scopes:
+            raise ToolError(w.read_only.replace("{page}", app.watchers.page_url))
+
+    return guard
+
+
+def _disconnect_route(server: KiteServer, app: App) -> None:
+    """RFC 7009, called when a user disconnects. The SDK's own version refuses public clients
+    and does not know expired access tokens, which still say who is leaving."""
+    clients = ClientAuthenticator(app.provider)
+
+    def answer(status: int, error: str = "") -> Response:
+        headers = {"Cache-Control": "no-store", "Pragma": "no-cache"}
+        if error:
+            return JSONResponse({"error": error}, status_code=status, headers=headers)
+        return Response(status_code=status, headers=headers)
+
+    @server.custom_route(REVOKE_PATH, methods=["POST"])
+    async def revoke(request: Request) -> Response:
+        try:
+            client = await clients.authenticate_request(request)
+        except AuthenticationError:
+            return answer(401, "invalid_client")
+        token = str((await request.form()).get("token") or "")
+        if not token:
+            return answer(400, "invalid_request")
+        user_id = await anyio.to_thread.run_sync(
+            app.provider.disconnect, str(client.client_id), token
+        )
+        if user_id is not None:
+            try:
+                await anyio.to_thread.run_sync(app.watchers.delete_disconnected, user_id)
+            except psycopg.Error as e:
+                # The login has ended; the sweep deletes the rest.
+                log.error("data of a disconnected user not deleted yet: %s", e)
+        return answer(200)
+
+
+def _change_tools(
+    server: KiteServer,
+    app: App,
+    subject: Callable[[], str | None],
+    scheme: dict[str, Any],
+) -> None:
     """Pause, resume and cancel a watcher. On the main address this is done on the website."""
 
     async def change(action: str, watcher_id: str) -> WatcherChanged:
@@ -767,7 +895,7 @@ def _change_tools(server: KiteServer, app: App, subject: Callable[[], str | None
         title="Pause an alert",
         description=PAUSE_WATCHER_DESCRIPTION,
         annotations=hints("Pause an alert"),
-        meta=OAUTH_SCHEME,
+        meta=scheme,
     )
     async def pause_watcher(watcher_id: str) -> WatcherChanged:
         return await change("pause", watcher_id)
@@ -777,7 +905,7 @@ def _change_tools(server: KiteServer, app: App, subject: Callable[[], str | None
         title="Resume an alert",
         description=RESUME_WATCHER_DESCRIPTION,
         annotations=hints("Resume an alert"),
-        meta=OAUTH_SCHEME,
+        meta=scheme,
     )
     async def resume_watcher(watcher_id: str) -> WatcherChanged:
         return await change("resume", watcher_id)
@@ -787,7 +915,7 @@ def _change_tools(server: KiteServer, app: App, subject: Callable[[], str | None
         title="Cancel an alert",
         description=CANCEL_WATCHER_DESCRIPTION,
         annotations=hints("Cancel an alert", final=True),
-        meta=OAUTH_SCHEME,
+        meta=scheme,
     )
     async def cancel_watcher(watcher_id: str) -> WatcherChanged:
         return await change("cancel", watcher_id)
@@ -857,6 +985,7 @@ def transport_security(settings: Settings) -> TransportSecuritySettings:
     )
 
 
+REVOKE_PATH = "/revoke"
 AUTH_SERVER_METADATA = "/.well-known/oauth-authorization-server"
 RESOURCE_METADATA = "/.well-known/oauth-protected-resource"
 
@@ -1007,11 +1136,15 @@ def _mount_nse(asgi: Starlette, nse_server: MCPServer[Any], s: Settings) -> None
 
 
 def build_asgi(
-    server: KiteServer, s: Settings, nse_server: MCPServer[Any] | None = None
+    server: KiteServer,
+    s: Settings,
+    nse_server: MCPServer[Any] | None = None,
+    scopes: tuple[str, ...] = (),
 ) -> Starlette:
     """The Starlette app: the SDK's streamable HTTP + OAuth routes, with the authorization
     server metadata extended for ChatGPT (CIMD, public clients, `iss`, UserInfo) and `iss`
-    added to authorization error redirects. With `nse_server`, the /nse MCP endpoint too."""
+    added to authorization error redirects. With `nse_server`, the /nse MCP endpoint too.
+    `scopes` are what a client may ask for when that is more than every tool needs."""
     asgi = server.streamable_http_app(
         streamable_http_path="/",
         stateless_http=True,
@@ -1041,6 +1174,11 @@ def build_asgi(
             "authorization_response_iss_parameter_supported": True,
         }
     )
+    if any(getattr(route, "path", "") == REVOKE_PATH for route in asgi.router.routes):
+        metadata["revocation_endpoint"] = f"{s.public_url}{REVOKE_PATH}"
+        metadata["revocation_endpoint_auth_methods_supported"] = metadata[
+            "token_endpoint_auth_methods_supported"
+        ]
     if "openid" in metadata["scopes_supported"]:
         metadata["userinfo_endpoint"] = f"{s.public_url}/userinfo"
 
@@ -1054,6 +1192,15 @@ def build_asgi(
             route.app = cors_middleware(serve_metadata, ["GET", "OPTIONS"])
         elif route.path == "/authorize":
             route.app = _IssOnRedirect(route.app, s.public_url, f"{s.public_url}/login")
+    if scopes:
+        # The SDK names only the scopes every tool needs, and clients ask for what is named here.
+        assert auth.resource_server_url is not None
+        routes = create_protected_resource_routes(
+            auth.resource_server_url, [auth.issuer_url], list(scopes)
+        )
+        own = {route.path for route in routes}
+        kept = [r for r in asgi.router.routes if getattr(r, "path", None) not in own]
+        asgi.router.routes[:] = [*routes, *kept]
     if nse_server is not None:
         _mount_nse(asgi, nse_server, s)
     return asgi
@@ -1103,7 +1250,9 @@ def build_site(app: App) -> ASGIApp:
     if not s.muse_enabled:
         return main
     muse = muse_view(app)
-    muse_asgi = build_asgi(build_server(muse, main_address=False), muse.settings)
+    muse_asgi = build_asgi(
+        build_server(muse, main_address=False), muse.settings, scopes=muse.provider.scopes
+    )
     _add_lifespan(main, lambda: muse_asgi.router.lifespan_context(muse_asgi))
     prefix = urlparse(s.muse_url).path
     for route in main.router.routes:

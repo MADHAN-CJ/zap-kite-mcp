@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+from collections.abc import Sequence
 from urllib.parse import quote
 
 _SHELL = """<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -71,13 +72,38 @@ def requested_by(client_name: str, redirect_host: str) -> str:
     return f"<p class='meta'>Requested by <strong>{html.escape(client_name)}</strong>{where}.</p>"
 
 
-def email_form(action: str, title: str, sub: str, notice: str = "", hidden: str = "") -> str:
+_CHOICE_STYLE = """<style>
+  fieldset { border: 0; margin: 1.2rem 0 0; padding: 0; }
+  legend { font-weight: 500; padding: 0; margin-bottom: .4rem; }
+  .choice { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0 0 10px; padding: 14px 18px;
+            font-weight: 400; border: 1px solid var(--border); border-radius: 18px; cursor: pointer; }
+  .choice:has(input:checked) { border-color: var(--ring); background: var(--positive-surface); }
+  .choice input { width: 18px; height: 18px; min-height: 0; margin: 4px 0 0; accent-color: var(--positive); }
+  .choice strong { font-weight: 500; }
+  .choice span { grid-column: 2; color: var(--muted); font-size: .92rem; line-height: 1.45; }
+</style>"""
+
+
+def choices(name: str, question: str, options: Sequence[tuple[str, str, str]], picked: str) -> str:
+    """One required choice out of `options` (value, title, explanation)."""
+    rows = "".join(
+        f'<label class="choice"><input type="radio" name="{html.escape(name)}" '
+        f'value="{html.escape(value)}" required{" checked" if value == picked else ""}>'
+        f"<strong>{html.escape(title)}</strong><span>{html.escape(text)}</span></label>"
+        for value, title, text in options
+    )
+    return f"{_CHOICE_STYLE}<fieldset><legend>{html.escape(question)}</legend>{rows}</fieldset>"
+
+
+def email_form(
+    action: str, title: str, sub: str, notice: str = "", hidden: str = "", extra: str = ""
+) -> str:
     return (
         f"<h1>{html.escape(title)}</h1><p class='meta'>{html.escape(sub)}</p>{notice}"
         f'<form method="post" action="{html.escape(action)}">{hidden}'
         '<label for="email">Email</label>'
         '<input id="email" name="email" type="email" autocomplete="email" autofocus required>'
-        '<button type="submit">Send code</button></form>'
+        f'{extra}<button type="submit">Send code</button></form>'
     )
 
 

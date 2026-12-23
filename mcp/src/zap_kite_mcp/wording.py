@@ -36,6 +36,14 @@ class Wording:
     watcher_created: str
     watcher_already_met: str
     watcher_managing: str
+    # The longest a script may run, when it is shorter than the server's own limit.
+    script_limit_s: int | None = None
+    # What the user can pick on the sign-in page: value, title and explanation.
+    access: tuple[tuple[str, str, str], ...] = ()
+    # Answers of the limits. `{seconds}` and `{page}` are filled in by the caller.
+    read_only: str = ""
+    too_many_calls: str = ""
+    busy: str = ""
     # Replacements in a data source's guide file, by channel id. The files are also shipped in
     # the Claude and ChatGPT plugins, so they carry the main address's wording.
     guide_edits: Mapping[str, tuple[tuple[str, str], ...]] = field(default_factory=dict)
@@ -238,6 +246,10 @@ CANCEL_WATCHER_DESCRIPTION = """\
 Cancels one of the user's alerts for good (status ARMED, PAUSED or ERROR). A cancelled alert cannot be started again; the user would need a new one. Use it when the user asks to cancel, stop for good or delete an alert, and pause_watcher when they only want a break.\
 """
 
+# Hosts stop waiting after about a minute; how long Muse waits is not documented.
+MUSE_SCRIPT_LIMIT_S = 50
+READ_ONLY, MANAGE_ALERTS = "read", "manage"
+
 _WATCHER_ID = "The id of the alert, from list_watchers or create_watcher."
 
 MUSE = Wording(
@@ -254,9 +266,33 @@ MUSE = Wording(
     next_step=NEXT_STEP,
     consent=(
         "The assistant can read and analyse market data and your Zerodha account by running "
-        "analysis scripts, and set up, pause and cancel email alerts when you ask. The scripts keep "
-        "no files. "
-        "It never places orders; you trade on Kite."
+        "analysis scripts. The scripts keep no files. It never places orders; you trade on Kite."
+    ),
+    access=(
+        (
+            READ_ONLY,
+            "Read only",
+            "See market data, your Zerodha account and the alerts you already have.",
+        ),
+        (
+            MANAGE_ALERTS,
+            "Read, and manage my alerts",
+            "Also create, pause, resume and cancel email alerts when you ask. Alerts created "
+            "through this connection are deleted when you disconnect it.",
+        ),
+    ),
+    script_limit_s=MUSE_SCRIPT_LIMIT_S,
+    read_only=(
+        "Nothing was changed: the user connected /markets as read only. To let the assistant "
+        'manage alerts, they can disconnect /markets, connect it again and choose "Read, and '
+        'manage my alerts". They can also change their alerts at {page}.'
+    ),
+    too_many_calls=(
+        "This user has sent too many requests in the last minute. Try again in {seconds} seconds."
+    ),
+    busy=(
+        "The script did not start, because other scripts are still running. Try again in "
+        "{seconds} seconds."
     ),
     print_less="Print a summary instead.",
     watcher_limit=(
@@ -279,6 +315,12 @@ MUSE = Wording(
                 "  one script, read it back in the next.\n",
                 "- Each script starts in an empty folder that is deleted when it ends, so fetch and\n"
                 "  calculate in the same script.\n",
+            ),
+            (
+                "- Scripts are killed after 60 s by default; pass `timeout_seconds` up to 180 for\n"
+                "  long candle pulls.\n",
+                f"- Scripts are stopped after {MUSE_SCRIPT_LIMIT_S} s, so split long candle pulls into\n"
+                "  several calls.\n",
             ),
             (
                 "- `run_python` can create, overwrite, or delete files in the user's persistent\n"
@@ -316,8 +358,10 @@ MUSE = Wording(
             ),
             ("**`run_python(code)`**", '**`run_python(code, channel="nse")`**'),
             (
-                "- Files persist in the working directory between calls. Scripts are killed",
-                "- Each script starts in an empty folder that is deleted when it ends. Scripts are killed",
+                "- Files persist in the working directory between calls. Scripts are killed after 60 s by\n"
+                "  default (`timeout_seconds` up to 180).\n",
+                "- Each script starts in an empty folder that is deleted when it ends. Scripts are\n"
+                f"  stopped after {MUSE_SCRIPT_LIMIT_S} s.\n",
             ),
         ),
     },
@@ -327,7 +371,9 @@ MUSE = Wording(
                 "The complete Python script, written from get_data_source_guide(channel). It does "
                 "the calculation and prints a short result, not raw candles or whole option chains."
             ),
-            "timeout_seconds": "Time limit for the script in seconds. 0 uses the default of 60; the most is 180.",
+            "timeout_seconds": (
+                f"Time limit for the script in seconds. 0 uses {MUSE_SCRIPT_LIMIT_S}, which is also the most."
+            ),
         },
         "get_data_source_guide": {
             "topic": 'Empty for the whole guide, a word from a section heading, or "reference" for function signatures.',

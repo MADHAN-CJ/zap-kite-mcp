@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import sqlite3
 import sys
 import threading
 import time
 from collections.abc import Iterator
-from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -245,27 +243,48 @@ def _finish(stock_list: StockList) -> None:
         job.join(10)
 
 
-def test_list_is_made_once_a_day_and_again_after_kite_publishes(
+def test_list_is_downloaded_only_when_kite_changed_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stock_list, calls = _stock_list(tmp_path)
+    tag, asked = "v1", list[str | None]()
+    fake = FakeKite()
 
-    def at(moment: str, made: str | None = None) -> int:
-        monkeypatch.setenv("ZAPKITE_NOW", moment)
-        if made:
-            (file,) = tmp_path.iterdir()
-            stamp = datetime.fromisoformat(made).timestamp()
-            os.utime(file, (stamp, stamp))
-        before = len(calls)
+    def kite(request: httpx.Request) -> httpx.Response:
+        asked.append(request.headers.get("if-none-match"))
+        if asked[-1] == tag:
+            return httpx.Response(304)
+        answer = fake.handler(request)
+        return httpx.Response(200, content=answer.content, headers={"etag": tag})
+
+    stock_list = StockList(tmp_path, "https://fake.kite.test", httpx.MockTransport(kite))
+    clock = 0.0
+    monkeypatch.setattr("zap_kite_mcp.stock_list.time.monotonic", lambda: clock)
+
+    def after(minutes: int, day: str = DAY) -> list[str | None]:
+        nonlocal clock
+        clock += minutes * 60
+        monkeypatch.setenv("ZAPKITE_NOW", f"{day}T10:00:00+05:30")
+        asked.clear()
         _finish(stock_list)
-        return len(calls) - before
+        assert [p.name for p in tmp_path.iterdir()] == [f"instruments-{day}.sqlite3"]
+        assert _count(tmp_path, day) > 0
+        return list(asked)
 
-    assert at("2026-10-15T00:10:00+05:30") == 1
-    assert at("2026-10-15T08:00:00+05:30", made="2026-10-15T00:10:00+05:30") == 0
-    assert at("2026-10-15T08:46:00+05:30") == 1
-    assert at("2026-10-15T15:00:00+05:30", made="2026-10-15T08:46:00+05:30") == 0
-    assert at("2026-10-16T00:01:00+05:30") == 1
-    assert [p.name for p in tmp_path.iterdir()] == ["instruments-2026-10-16.sqlite3"]
+    assert after(0) == [None]
+    assert after(29) == []
+    assert after(1) == ["v1"]
+    assert after(29) == []
+    made = (tmp_path / f"instruments-{DAY}.sqlite3").stat().st_ino
+    tag = "v2"
+    assert after(1) == ["v1"]
+    assert (tmp_path / f"instruments-{DAY}.sqlite3").stat().st_ino != made
+    assert after(30) == ["v2"]
+    # A new day asks at once and keeps using the list while Kite has no newer one.
+    assert after(1, "2026-10-16") == ["v2"]
+    assert after(29, "2026-10-16") == []
+    # Without the old file there is nothing to keep, so the whole list is needed.
+    (tmp_path / "instruments-2026-10-16.sqlite3").unlink()
+    assert after(1, "2026-10-16") == [None]
 
 
 @pytest.mark.parametrize(
@@ -286,8 +305,6 @@ def test_a_bad_answer_never_replaces_the_list(
     stock_list.ready()
     good = _count(tmp_path)
     assert good > 0
-    old = datetime.fromisoformat(f"{DAY}T01:00:00+05:30").timestamp()
-    os.utime(tmp_path / f"instruments-{DAY}.sqlite3", (old, old))
     failing, tries = _stock_list(tmp_path, [answer])
     _finish(failing)
     assert _count(tmp_path) == good
