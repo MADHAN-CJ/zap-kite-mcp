@@ -7,7 +7,8 @@ import logging
 import sys
 import threading
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -26,7 +27,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import Tool as MCPTool
 from mcp.types import ToolAnnotations
 from starlette.applications import Starlette
-from starlette.datastructures import MutableHeaders
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import Request
 from starlette.responses import (
     HTMLResponse,
@@ -59,102 +60,13 @@ from .identity import Identity, IdentityError
 from .mail import Mailer
 from .nse_gateway import READ_PATHS as NSE_READ_PATHS
 from .nse_gateway import NseGateway
-from .oauth import ALL_SCOPES, LoginExpired, OAuthProvider, Resolver
+from .oauth import LoginExpired, OAuthProvider, Resolver
 from .runner import Runner
 from .sessions import MarketSessions
 from .watchers import BROKER_REASONS, Watchers
+from .wording import MAIN, MUSE, Wording
 
 log = logging.getLogger("zap_kite_mcp")
-
-INSTRUCTIONS = (
-    "/markets serves several Indian market data sources (channels) from one endpoint. Call "
-    "list_data_channels to see which ones this user can use, read get_data_source_guide(channel) "
-    "once, then answer by writing Python and running it with run_python(code, channel). If the "
-    "user has not said which source to use and more than one could answer, ask them first. "
-    "Print only compact results."
-)
-
-RUN_PYTHON_DESCRIPTION = """Run a Python 3 script in the /markets sandbox against ONE data source (`channel`) and return what it prints. Use it for any question about Indian markets or the user's broker account.
-
-BEFORE THE FIRST CALL
-- Call list_data_channels to see which data sources this user can use, then get_data_source_guide(channel) for the one you will use. The guide holds the library's functions, identifiers, limits and worked examples; scripts written without it usually fail. Reading it once per channel per conversation is enough.
-- Choosing the channel: if the user named a data source, use it. If only one channel is available, use it. Pick a channel yourself ONLY when the user explicitly asks about their own account (their positions, holdings, funds, orders, trades, P&L: these need a channel with account data) or when just one channel covers the data asked for (for example option chains or commodities). In every other case ASK the user which data source they want before running anything, and keep their answer for the rest of the conversation. Price, chart, analysis and opinion questions ("should I buy", "can I buy", "is it a good time to sell") are market questions that several sources can answer; never read them as account questions.
-
-HOW TO USE
-- `channel` is required. A run mounts only that channel's library ({libraries}); the others are not importable in the same run. Access is wired in through a local gateway, so never ask for, print or hard-code credentials. Standard library only (json, statistics, math, datetime, csv, sqlite3, collections); pandas/numpy are NOT installed.
-- Write a COMPLETE script, do the computation IN it and print ONLY the compact result (a small dict via json.dumps, or a few lines). NEVER print raw candle lists, full chains or whole holdings; every printed byte lands in your context. Aggregate, filter, round.
-- Scripts can create, overwrite or delete files in the signed-in user's persistent workspace. Files persist between calls; overwritten or deleted files may not be recoverable. Arbitrary network destinations are unavailable.
-- One question may need several scripts; call this tool once per script and compose the answer yourself. A failing script returns its traceback as an error: fix the code and retry; if it keeps failing, tell the user plainly what could not be done.
-- Nothing here can place, modify or cancel orders. If asked to trade, say so; the user trades with their broker.
-"""
-
-LIST_CHANNELS_DESCRIPTION = """\
-The data sources (channels) the signed-in user can use right now, and the ones that need a
-login first. Call it before the first run_python of a conversation, and again whenever
-run_python reports an unknown or unavailable channel. Each channel gives its id (pass it as
-`channel`), what it covers, whether it holds the user's own account data and how fresh its
-prices are. If the user has not said which source to use and more than one listed channel
-could answer, ask the user; do not pick silently.\
-"""
-
-GUIDE_DESCRIPTION = """\
-The guide for one data source: how to write scripts for it, its identifiers, limits, errors,
-worked examples and the exact function reference of its Python library. Call it once per
-channel before the first run_python on that channel, and again when a script fails on a
-function name or argument. Leave `topic` empty for the whole guide; pass a word from one of
-the guide's section headings (for example "errors", "options", "watchers") or "reference"
-(function signatures only) to get just that part.\
-"""
-
-AUTH_STATUS_DESCRIPTION = """\
-Who is signed in and whether their Zerodha (Kite) session is usable right now.
-
-Call this when run_python reports a TokenExpired or session problem, or when the user asks
-about their connection. If the session is expired or not connected, relay the returned
-`message` and `appUrl`: the user logs in to Zerodha from the /markets app, never by pasting
-credentials into this chat.\
-"""
-
-CREATE_WATCHER_DESCRIPTION = """\
-Create a market watcher: a background check that runs a Python script on a schedule during
-that market's hours (NSE/BSE 09:15–15:30, NFO/BFO 09:15–15:45, CDS 09:00–17:00, MCX
-09:00–23:55 IST, Mon–Fri, exchange holidays skipped) and EMAILS the user when its condition
-BECOMES true. Use it when the user asks to be alerted, notified or watched about a market
-condition (price level, indicator cross, OI change).
-
-`channel` is the data source the script runs against, chosen exactly as for run_python (ask
-the user when they have not said and more than one source could answer). A watcher on a
-delayed source reacts that much later; say so. A watcher on the broker source pauses when the
-broker session expires and resumes by itself after the next login; other sources keep running.
-`market` is auto-detected from the script (MCX for commodities, CDS for currency, NFO for
-options/futures, else NSE); pass NSE, BSE, NFO, BFO, MCX, CDS or BCD to override.
-
-`script` runs in the same sandbox as run_python with that channel's library, once every
-`check_every_minutes`, so KEEP IT CHEAP: one or two API calls, no loops over option chains.
-Resolve keys ONCE now and hard-code them in the script. Its LAST printed line MUST be exactly
-one JSON object: {"met": <bool>, "value": <current number, optional>, "detail": "<short note, optional>"}
-Print nothing after that line. The script is validated with one immediate dry run; if the
-output violates the contract, creation is rejected and the output is returned so you can fix
-the script and retry.
-
-Alert semantics (explain to the user): the first check is a BASELINE and never alerts; a
-condition already true at creation must become false and then true again. One email per
-not-met→met transition with a minimum gap between alerts; the watcher expires after
-`expires_in_days`.
-
-The dry run and scheduled scripts can create, overwrite or delete files in the user's
-persistent workspace, just like run_python. Keep file changes within the user's request;
-overwritten or deleted files may not be recoverable.
-
-You canNOT modify, pause, resume or cancel watchers; the user does that on the watchers page.
-ALWAYS show the user the returned pageUrl after creating one.\
-"""
-
-LIST_WATCHERS_DESCRIPTION = """\
-List every watcher of the signed-in user: status (ARMED / PAUSED / ERROR / EXPIRED / CANCELLED),
-condition, last checked value and detail, alert history. Read-only. Pause, resume, cancel and
-edit exist only on the watchers page; send the user the pageUrl when they ask for a change.\
-"""
 
 PROFILE_DESCRIPTION = """\
 The signed-in /markets account: a stable opaque id plus the user's name and email. Hosts use
@@ -200,6 +112,7 @@ class App:
     provider: OAuthProvider
     sessions: MarketSessions
     channels: Channels
+    wording: Wording = MAIN
 
     def close(self) -> None:
         self.sessions.close()
@@ -258,6 +171,29 @@ def build_app(
         provider,
         sessions,
         channels,
+    )
+
+
+def muse_view(app: App) -> App:
+    """The app as served on the second address: its own sign-in and run limit, everything else
+    (accounts, sandbox, Kite limits, watchers) shared. The trusted-app grant and the OpenAI
+    domain check belong to the main address only."""
+    settings = replace(
+        app.settings,
+        public_url=app.settings.muse_url,
+        muse_url="",
+        max_concurrent_runs=app.settings.muse_max_concurrent_runs,
+        trusted_client_id="",
+        trusted_client_secret="",
+        assertion_secret="",
+        openai_apps_challenge="",
+    )
+    return replace(
+        app,
+        settings=settings,
+        provider=app.provider.for_address(settings),
+        channels=app.channels.worded(MUSE),
+        wording=MUSE,
     )
 
 
@@ -323,7 +259,7 @@ class Profile(TypedDict):
 
 OAUTH_SCHEME = {"securitySchemes": [{"type": "oauth2", "scopes": [SCOPE]}]}
 PROFILE_TOOL = "profile"
-CHANNEL_TOOLS = ("run_python", "get_data_source_guide", "create_watcher")
+CHANNEL_TOOLS = ("get_data_source_guide", "create_watcher")
 CHANNEL_ARGUMENT = (
     "Id of the data source to use, from list_data_channels. Required; if the user has not "
     "said which source to use and more than one could answer, ask them first."
@@ -337,13 +273,14 @@ class KiteServer(MCPServer[Any]):
     user's real data sources instead of a bare validation error."""
 
     channel_ids: tuple[str, ...] = ()
+    wording: Wording = MAIN
 
     async def list_tools(self) -> list[MCPTool]:
         tools = await super().list_tools()
         for tool in tools:
             if tool.name == PROFILE_TOOL and tool.output_schema is not None:
                 tool.output_schema["additionalProperties"] = False
-            if tool.name in CHANNEL_TOOLS:
+            if tool.name in (self.wording.tool, *CHANNEL_TOOLS):
                 schema = tool.input_schema
                 schema["properties"]["channel"] = {
                     "type": "string",
@@ -352,14 +289,13 @@ class KiteServer(MCPServer[Any]):
                 }
                 required = [r for r in schema.get("required", []) if r != "channel"]
                 schema["required"] = [*required, "channel"]
+            for name, text in self.wording.arguments.get(tool.name, {}).items():
+                tool.input_schema["properties"][name]["description"] = text
+            if tool.name == self.wording.tool:
+                tool.input_schema["title"] = f"{tool.name}Arguments"
         return tools
 
 
-CONSENT = (
-    "The assistant can read and analyse your market data and Zerodha account, run analysis "
-    "scripts that keep files in your private /markets workspace, and set up the email alerts "
-    "you ask for. It never places orders; you trade on Kite."
-)
 GATEWAY_PATHS: dict[str, tuple[str, ...]] = {
     "kite": (*KITE_READ_PATHS, MARKET_STATUS_PATH),
     "nse": tuple(sorted(NSE_READ_PATHS)),
@@ -397,22 +333,27 @@ def _is_openai_host(ctx: Context[Any, Any]) -> bool:
     return any(str(key).startswith("openai/") for key in meta)
 
 
-def build_server(app: App) -> KiteServer:
+def build_server(app: App, *, main_address: bool = True) -> KiteServer:
     s = app.settings
+    w = app.wording
     served = app.channels.served()
-    description = RUN_PYTHON_DESCRIPTION.format(
-        libraries=", ".join(f'"{c.id}" → `import {c.library} as {c.alias}`' for c in served)
+    description = w.fill(
+        w.analysis,
+        libraries=", ".join(f'"{c.id}" → `import {c.library} as {c.alias}`' for c in served),
+        reference_url=f"{s.public_url}/reference",
     )
 
     server = KiteServer(
         "slash-markets-kite",
-        instructions=INSTRUCTIONS,
+        instructions=w.fill(w.instructions),
         auth_server_provider=app.provider,
         auth=AuthSettings(
             issuer_url=s.public_url,  # type: ignore[arg-type]
             resource_server_url=s.mcp_url,  # type: ignore[arg-type]
             client_registration_options=ClientRegistrationOptions(
-                enabled=True, valid_scopes=list(ALL_SCOPES), default_scopes=list(ALL_SCOPES)
+                enabled=True,
+                valid_scopes=list(app.provider.scopes),
+                default_scopes=list(app.provider.scopes),
             ),
             required_scopes=[SCOPE],
             validate_token_resource=False,
@@ -420,6 +361,7 @@ def build_server(app: App) -> KiteServer:
         ),
     )
     server.channel_ids = tuple(c.id for c in served)
+    server.wording = w
     run_gate = anyio.Semaphore(s.max_concurrent_runs)
 
     def subject() -> str | None:
@@ -429,7 +371,7 @@ def build_server(app: App) -> KiteServer:
     @server.tool(
         name="list_data_channels",
         title="List data sources",
-        description=LIST_CHANNELS_DESCRIPTION,
+        description=w.fill(w.list_channels),
         annotations=ToolAnnotations(
             title="List data sources",
             read_only_hint=True,
@@ -447,7 +389,7 @@ def build_server(app: App) -> KiteServer:
     @server.tool(
         name="get_data_source_guide",
         title="Guide for a data source",
-        description=GUIDE_DESCRIPTION,
+        description=w.fill(w.guide),
         annotations=ToolAnnotations(
             title="Guide for a data source",
             read_only_hint=True,
@@ -488,11 +430,11 @@ def build_server(app: App) -> KiteServer:
         )
 
     @server.tool(
-        name="run_python",
-        title="Run Python on market data",
+        name=w.tool,
+        title=w.tool_title,
         description=description,
         annotations=ToolAnnotations(
-            title="Run Python on market data",
+            title=w.tool_title,
             read_only_hint=False,
             destructive_hint=True,
             idempotent_hint=False,
@@ -527,7 +469,9 @@ def build_server(app: App) -> KiteServer:
             timeout = min(timeout, s.script_timeout_openai_s)
         async with run_gate:
             result = await anyio.to_thread.run_sync(
-                lambda: app.runner.run(user_id, code, timeout, kind=source.id)
+                lambda: app.runner.run(
+                    user_id, code, timeout, kind=source.id, print_less=w.print_less
+                )
             )
         text = with_market_stamp(
             result.text(), await anyio.to_thread.run_sync(app.sessions.compact)
@@ -543,7 +487,7 @@ def build_server(app: App) -> KiteServer:
     @server.tool(
         name="auth_status",
         title="Zerodha connection status",
-        description=AUTH_STATUS_DESCRIPTION,
+        description=w.fill(w.auth_status),
         annotations=ToolAnnotations(
             title="Zerodha connection status",
             read_only_hint=True,
@@ -576,30 +520,32 @@ def build_server(app: App) -> KiteServer:
             message=None if conn.status == "active" else broker_message(conn.status, s.app_url),
         )
 
-    @server.tool(
-        name=PROFILE_TOOL,
-        title="Signed-in /markets account",
-        description=PROFILE_DESCRIPTION,
-        annotations=ToolAnnotations(
+    if main_address:
+
+        @server.tool(
+            name=PROFILE_TOOL,
             title="Signed-in /markets account",
-            read_only_hint=True,
-            destructive_hint=False,
-            open_world_hint=False,
-        ),
-        meta={**OAUTH_SCHEME, "openai/profile": True},
-    )
-    async def profile() -> Profile:
-        user_id = subject()
-        if user_id is None:
-            raise ToolError(NOT_SIGNED_IN)
-        email = await anyio.to_thread.run_sync(app.identity.email_of, user_id)
-        conn = await anyio.to_thread.run_sync(app.broker.connection, user_id)
-        return Profile(id=user_id, name=conn.user_name, email=email)
+            description=PROFILE_DESCRIPTION,
+            annotations=ToolAnnotations(
+                title="Signed-in /markets account",
+                read_only_hint=True,
+                destructive_hint=False,
+                open_world_hint=False,
+            ),
+            meta={**OAUTH_SCHEME, "openai/profile": True},
+        )
+        async def profile() -> Profile:
+            user_id = subject()
+            if user_id is None:
+                raise ToolError(NOT_SIGNED_IN)
+            email = await anyio.to_thread.run_sync(app.identity.email_of, user_id)
+            conn = await anyio.to_thread.run_sync(app.broker.connection, user_id)
+            return Profile(id=user_id, name=conn.user_name, email=email)
 
     @server.tool(
         name="create_watcher",
         title="Create a market watcher",
-        description=CREATE_WATCHER_DESCRIPTION,
+        description=w.fill(w.create_watcher),
         annotations=ToolAnnotations(
             title="Create a market watcher",
             read_only_hint=False,
@@ -640,7 +586,7 @@ def build_server(app: App) -> KiteServer:
     @server.tool(
         name="list_watchers",
         title="List market watchers",
-        description=LIST_WATCHERS_DESCRIPTION,
+        description=w.fill(w.list_watchers),
         annotations=ToolAnnotations(
             title="List market watchers",
             read_only_hint=True,
@@ -680,26 +626,6 @@ def build_server(app: App) -> KiteServer:
     async def health(_: Request) -> JSONResponse:
         return JSONResponse({"ok": True, "service": "zap-kite-mcp", "mcp": s.mcp_url})
 
-    @server.custom_route("/userinfo", methods=["GET", "POST"])
-    async def userinfo(request: Request) -> JSONResponse:
-        header = request.headers.get("authorization", "")
-        token = header[7:] if header.lower().startswith("bearer ") else ""
-        access = await app.provider.load_access_token(token) if token else None
-        if access is None or not access.subject:
-            return JSONResponse(
-                {"error": "invalid_token"},
-                status_code=401,
-                headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
-            )
-        email = await anyio.to_thread.run_sync(app.identity.email_of, access.subject)
-        return JSONResponse({"sub": access.subject, "email": email, "email_verified": True})
-
-    @server.custom_route("/.well-known/openai-apps-challenge", methods=["GET"])
-    async def openai_apps_challenge(_: Request) -> PlainTextResponse:
-        if not s.openai_apps_challenge:
-            return PlainTextResponse("not configured", status_code=404)
-        return PlainTextResponse(s.openai_apps_challenge)
-
     @server.custom_route("/login", methods=["GET"])
     async def login(request: Request) -> HTMLResponse:
         txn_id = request.query_params.get("txn", "")
@@ -716,7 +642,7 @@ def build_server(app: App) -> KiteServer:
             pages.email_form(
                 f"{s.public_url}/login/email",
                 "Connect your AI assistant to your /markets account",
-                CONSENT,
+                w.consent,
                 await requested_by(t),
                 hidden,
             ),
@@ -738,7 +664,7 @@ def build_server(app: App) -> KiteServer:
             body = pages.email_form(
                 f"{s.public_url}/login/email",
                 "Connect your AI assistant to your /markets account",
-                CONSENT,
+                w.consent,
                 await requested_by(t) + pages.error_box(str(e)),
                 hidden,
             )
@@ -767,6 +693,36 @@ def build_server(app: App) -> KiteServer:
             return expired_page()
         return RedirectResponse(redirect, status_code=302)
 
+    if main_address:
+        _main_address_routes(server, app)
+    return server
+
+
+def _main_address_routes(server: KiteServer, app: App) -> None:
+    """Routes only the main address has: what ChatGPT asks for, the data gateways the sandbox
+    calls on localhost, and the sweep trigger."""
+    s = app.settings
+
+    @server.custom_route("/userinfo", methods=["GET", "POST"])
+    async def userinfo(request: Request) -> JSONResponse:
+        header = request.headers.get("authorization", "")
+        token = header[7:] if header.lower().startswith("bearer ") else ""
+        access = await app.provider.load_access_token(token) if token else None
+        if access is None or not access.subject:
+            return JSONResponse(
+                {"error": "invalid_token"},
+                status_code=401,
+                headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
+            )
+        email = await anyio.to_thread.run_sync(app.identity.email_of, access.subject)
+        return JSONResponse({"sub": access.subject, "email": email, "email_verified": True})
+
+    @server.custom_route("/.well-known/openai-apps-challenge", methods=["GET"])
+    async def openai_apps_challenge(_: Request) -> PlainTextResponse:
+        if not s.openai_apps_challenge:
+            return PlainTextResponse("not configured", status_code=404)
+        return PlainTextResponse(s.openai_apps_challenge)
+
     @server.custom_route("/kite/{path:path}", methods=["GET"])
     async def kite_gateway(request: Request) -> Response:
         return await app.gateway.handle(request)
@@ -792,8 +748,6 @@ def build_server(app: App) -> KiteServer:
             app.watchers.sweep, force, int(gap) if force and gap is not None else None
         )
         return JSONResponse(report)
-
-    return server
 
 
 def transport_security(settings: Settings) -> TransportSecuritySettings:
@@ -923,6 +877,18 @@ def build_nse_server(app: App) -> MCPServer[Any]:
     return server
 
 
+def _add_lifespan(asgi: Starlette, extra: Callable[[], AbstractAsyncContextManager[Any]]) -> None:
+    """Run `extra` for as long as `asgi` runs."""
+    main_lifespan = asgi.router.lifespan_context
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: Starlette) -> AsyncIterator[Any]:
+        async with main_lifespan(app) as state, extra():
+            yield state
+
+    asgi.router.lifespan_context = lifespan
+
+
 def _mount_nse(asgi: Starlette, nse_server: MCPServer[Any], s: Settings) -> None:
     """Serve the /nse MCP endpoint and its protected-resource metadata from the main app.
 
@@ -938,14 +904,7 @@ def _mount_nse(asgi: Starlette, nse_server: MCPServer[Any], s: Settings) -> None
         host=s.host,
     )
     asgi.router.routes.extend(nse_asgi.router.routes)
-    main_lifespan = asgi.router.lifespan_context
-
-    @contextlib.asynccontextmanager
-    async def lifespan(app: Starlette) -> AsyncIterator[Any]:
-        async with main_lifespan(app) as state, nse_server.session_manager.run():
-            yield state
-
-    asgi.router.lifespan_context = lifespan
+    _add_lifespan(asgi, nse_server.session_manager.run)
 
 
 def build_asgi(
@@ -981,9 +940,10 @@ def build_asgi(
             ],
             "client_id_metadata_document_supported": True,
             "authorization_response_iss_parameter_supported": True,
-            "userinfo_endpoint": f"{s.public_url}/userinfo",
         }
     )
+    if "openid" in metadata["scopes_supported"]:
+        metadata["userinfo_endpoint"] = f"{s.public_url}/userinfo"
 
     async def serve_metadata(_: Request) -> JSONResponse:
         return JSONResponse(metadata, headers={"Cache-Control": "public, max-age=3600"})
@@ -1000,23 +960,49 @@ def build_asgi(
     return asgi
 
 
-def serve(app: App) -> None:
-    server = build_server(app)
+class HostRouter:
+    """Serve one app on its own host name and the main app on every other one, the loopback
+    address the sandbox calls included. Startup and shutdown go to the main app."""
+
+    def __init__(self, main: ASGIApp, host: str, app: ASGIApp) -> None:
+        self._main = main
+        self._host = host.lower()
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        own = False
+        if scope["type"] == "http":
+            own = Headers(scope=scope).get("host", "").split(":")[0].lower() == self._host
+        await (self._app if own else self._main)(scope, receive, send)
+
+
+def build_site(app: App) -> ASGIApp:
+    """Everything this process serves: the main address and, when set, the second one."""
     s = app.settings
     nse_server = build_nse_server(app) if s.nse_enabled else None
+    main = build_asgi(build_server(app), s, nse_server)
+    if not s.muse_enabled:
+        return main
+    muse = muse_view(app)
+    muse_asgi = build_asgi(build_server(muse, main_address=False), muse.settings)
+    _add_lifespan(main, lambda: muse_asgi.router.lifespan_context(muse_asgi))
+    return HostRouter(main, urlparse(s.muse_url).hostname or "", muse_asgi)
+
+
+def serve(app: App) -> None:
+    s = app.settings
+    site = build_site(app)
     sweeper = Sweeper(app.watchers, s.sweep_interval_s)
     sweeper.start()
     log.info("zap-kite-mcp on http://%s:%s/  public %s", s.host, s.port, s.mcp_url)
-    if nse_server is not None:
+    if s.nse_enabled:
         log.info("NSE data MCP at %s -> %s", s.nse_mcp_url, s.slash_api_url)
+    if s.muse_enabled:
+        log.info("second address %s/", s.muse_url)
     try:
-        _run_http(server, s, nse_server)
+        uvicorn.run(site, host=s.host, port=s.port, log_level="info")
     finally:
         sweeper.stop()
-
-
-def _run_http(server: KiteServer, s: Settings, nse_server: MCPServer[Any] | None = None) -> None:
-    uvicorn.run(build_asgi(server, s, nse_server), host=s.host, port=s.port, log_level="info")
 
 
 def _env_file(explicit: str | None) -> str:

@@ -18,6 +18,7 @@ import zapkite
 from .config import Settings
 from .gateway import RunTokens
 from .sandbox import KITE, NSE, GatewayBridge, Sandbox
+from .wording import MAIN
 
 _ENV_PASS = ("TZ", "LANG", "LC_ALL")
 _RUN_KEEP_S = 24 * 3600
@@ -100,13 +101,19 @@ class Runner:
         return sum(_prune(d) for d in root.iterdir() if d.is_dir() and not d.is_symlink())
 
     def run(
-        self, user_id: str, code: str, timeout_s: int | None = None, kind: str = "kite"
+        self,
+        user_id: str,
+        code: str,
+        timeout_s: int | None = None,
+        kind: str = "kite",
+        print_less: str = MAIN.print_less,
     ) -> RunResult:
         """Execute `code` in a namespace sandbox with only this user's workspace.
 
         `kind` picks the gateway and library: "kite" (zapkite, the user's Kite session) or
         "nse" (slashnse, the NSE data API). The run token stays in the host-side bridge, is
-        scoped to that gateway, and is revoked when the run ends.
+        scoped to that gateway, and is revoked when the run ends. `print_less` is the advice
+        added to output that was cut off.
         """
         if kind not in ("kite", "nse"):
             raise ValueError(f"Unknown run kind {kind!r}")
@@ -163,8 +170,8 @@ class Runner:
         finally:
             self._tokens.revoke(token)
         duration_ms = int((time.monotonic() - started) * 1000)
-        stdout, t1 = out.text()
-        stderr, t2 = err.text()
+        stdout, t1 = out.text(print_less)
+        stderr, t2 = err.text(print_less)
         if timed_out:
             note = (
                 f"[timed out after {timeout}s and was killed. Fetch less, or pass a larger "
@@ -207,14 +214,11 @@ class _Capture:
     def join(self, timeout: float) -> None:
         self._thread.join(timeout=max(0.0, timeout))
 
-    def text(self) -> tuple[str, bool]:
+    def text(self, print_less: str = MAIN.print_less) -> tuple[str, bool]:
         if self._total <= self._limit:
             return self._kept.decode("utf-8", "replace"), False
         head = bytes(self._kept).decode("utf-8", "ignore")
-        note = (
-            f"[output truncated: {self._total - self._limit} bytes omitted. Print less; save "
-            "large data to a file in the workspace and print a summary.]"
-        )
+        note = f"[output truncated: {self._total - self._limit} bytes omitted. {print_less}]"
         return f"{head}\n{note}", True
 
 

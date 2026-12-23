@@ -1,0 +1,1982 @@
+{
+ "/.well-known/oauth-authorization-server": {
+  "issuer": "https://main.test",
+  "authorization_endpoint": "https://main.test/authorize",
+  "token_endpoint": "https://main.test/token",
+  "registration_endpoint": "https://main.test/register",
+  "scopes_supported": [
+   "kite:read",
+   "openid",
+   "email"
+  ],
+  "response_types_supported": [
+   "code"
+  ],
+  "grant_types_supported": [
+   "authorization_code",
+   "refresh_token",
+   "urn:ietf:params:oauth:grant-type:jwt-bearer"
+  ],
+  "token_endpoint_auth_methods_supported": [
+   "none",
+   "client_secret_post",
+   "client_secret_basic"
+  ],
+  "code_challenge_methods_supported": [
+   "S256"
+  ],
+  "authorization_grant_profiles_supported": [
+   "urn:ietf:params:oauth:grant-profile:id-jag"
+  ],
+  "client_id_metadata_document_supported": true,
+  "authorization_response_iss_parameter_supported": true,
+  "userinfo_endpoint": "https://main.test/userinfo"
+ },
+ "/.well-known/oauth-protected-resource": {
+  "resource": "https://main.test/",
+  "authorization_servers": [
+   "https://main.test"
+  ],
+  "scopes_supported": [
+   "kite:read"
+  ],
+  "bearer_methods_supported": [
+   "header"
+  ]
+ },
+ "/.well-known/oauth-protected-resource/nse": {
+  "resource": "https://main.test/nse",
+  "authorization_servers": [
+   "https://main.test"
+  ],
+  "scopes_supported": [
+   "kite:read"
+  ],
+  "bearer_methods_supported": [
+   "header"
+  ]
+ },
+ "/health": {
+  "ok": true,
+  "service": "zap-kite-mcp",
+  "mcp": "https://main.test/"
+ },
+ "/reference": [
+  "/markets: operations available to analysis scripts",
+  "",
+  "Scripts run in a sandbox without network access. The only way out is a read gateway that accepts GET requests on the paths listed here, for the signed-in user. No path places, modifies or cancels an order. Email alerts are created only by the separate create_watcher tool.",
+  "",
+  "== Data source `kite`: Zerodha (Kite) (live) ==",
+  "",
+  "Gateway paths (GET only; sub-paths of a listed path are reads of the same kind):",
+  "  GET user/profile",
+  "  GET user/margins",
+  "  GET portfolio/holdings",
+  "  GET portfolio/positions",
+  "  GET orders",
+  "  GET trades",
+  "  GET quote",
+  "  GET instruments",
+  "  GET mf/holdings",
+  "  GET mf/orders",
+  "  GET mf/sips",
+  "  GET mf/instruments",
+  "  GET gtt/triggers",
+  "  GET market/status",
+  "",
+  "Library `zapkite` (imported as `z`):",
+  "",
+  "- profile() -> dict",
+  "    Zerodha profile of the connected user (user_id, user_name, email, exchanges, products).",
+  "- positions(day: bool = False) -> list[dict]",
+  "    Open positions: net positions by default, today's intraday legs with day=True.",
+  "- holdings() -> list[dict]",
+  "    Demat holdings with quantity, average_price, last_price, pnl, day_change, isin, product.",
+  "- funds() -> dict",
+  "    Margins: {equity: {net, available: {live_balance, cash, collateral}, utilised}, commodity}",
+  "- orders() -> list[dict]",
+  "    Today's order book (status COMPLETE/OPEN/REJECTED/CANCELLED, filled_quantity, avg price).",
+  "- trades() -> list[dict]",
+  "    Today's executed trades (tradingsymbol, quantity, average_price, fill_timestamp).",
+  "- order_history(order_id: str) -> list[dict]",
+  "    Status transitions of one order, oldest first.",
+  "- position_for(tradingsymbol: str, exchange: str? = None) -> dict?",
+  "    The net position row for one tradingsymbol (optionally on one exchange), or None.",
+  "- mf_holdings() -> list[dict]",
+  "    Mutual-fund holdings (fund, folio, quantity, average_price, last_price, pnl).",
+  "- mf_orders() -> list[dict]",
+  "    Mutual-fund orders placed through Kite.",
+  "- mf_sips() -> list[dict]",
+  "    Active mutual-fund SIPs.",
+  "- gtt_triggers() -> list[dict]",
+  "    Good-till-triggered orders the user has set up in Kite (read-only view).",
+  "- ltp(instruments_: Iterable[str | int]) -> dict[str, float]",
+  "    Last traded price for many instruments → {\"NSE:INFY\": 1520.5, …}. ≤1000 per Kite call.",
+  "- ltp_of(instrument: str | int) -> float",
+  "    Last traded price of one instrument (raises InstrumentNotFound if Kite returns nothing).",
+  "- ohlc(instruments_: Iterable[str | int]) -> dict[str, dict]",
+  "    Day OHLC + last_price per instrument → {key: {instrument_token, last_price, ohlc}}.",
+  "- quote(instruments_: Iterable[str | int]) -> dict[str, dict]",
+  "    Full quotes: last_price, volume, average_price, oi, oi_day_high/low, net_change, circuits,",
+  "- intraday_candles(instrument: str | int, interval: str | int = 15, days_back: int = 5, from_date: str? = None, to_date: str? = None, oi: bool? = None) -> list[dict]",
+  "    Intraday candles [{time (IST ISO), open, high, low, close, volume, oi?}] oldest first.",
+  "- daily_candles(instrument: str | int, days_back: int = 365, from_date: str? = None, to_date: str? = None, oi: bool? = None) -> list[dict]",
+  "    Daily candles [{time, open, high, low, close, volume, oi?}] oldest first.",
+  "- continuous_futures(underlying: str, days_back: int = 365, exchange: str? = None, from_date: str? = None, to_date: str? = None) -> list[dict]",
+  "    Daily candles of the rolling front-month future (Kite continuous=1), useful across expiries.",
+  "- expiry_list(underlying: str, exchange: str? = None) -> list[str]",
+  "    Live option expiries (YYYY-MM-DD) of an underlying (NIFTY, SENSEX, RELIANCE, GOLD, USDINR)",
+  "- nearest_expiry(underlying: str, exchange: str? = None) -> str",
+  "    The closest live option expiry of an underlying.",
+  "- futures_list(underlying: str, exchange: str? = None) -> list[dict]",
+  "    Live futures of an underlying, nearest expiry first (tradingsymbol, expiry, lot_size).",
+  "- option_chain(underlying: str, expiry: str? = None, strikes_around: int = 10, exchange: str? = None) -> dict",
+  "    Option chain around the money with quotes and computed greeks, in ONE quote call.",
+  "- option_candles(contract: str | int, interval: str | int = 15, days_back: int = 5, from_date: str? = None, to_date: str? = None) -> list[dict]",
+  "    Intraday candles (with oi) of one option or futures contract by key or instrument_token.",
+  "- resolve_symbol(symbol: str, exchange: str? = None) -> dict?",
+  "    Map a human symbol to one tradable instrument row, or None.",
+  "- search_instruments(query: str, exchange: str? = None, instrument_type: str? = None, limit: int = 20, include_expired: bool = False) -> list[dict]",
+  "    Substring search over tradingsymbol and name; live contracts first, nearest expiry first.",
+  "- find_option_contracts(underlying: str, expiry: str? = None, option_type: str? = None, strike: float? = None, exchange: str? = None, limit: int = 50) -> list[dict]",
+  "    Option contracts of an underlying filtered by expiry, CE/PE and strike (live only).",
+  "- instrument(ref: str | int) -> dict",
+  "    Instrument row for a key, token or symbol.",
+  "- list_underlyings(kind: str = all) -> list[str]",
+  "    Underlying names with live options: kind = all | index | stock | commodity | currency.",
+  "- market_status(at: str? = None) -> dict[str, Any]",
+  "    Open/closed per exchange (NSE, BSE, NFO, BFO, CDS, BCD, MCX) now or at an IST time.",
+  "- closes(candles: Sequence[dict[str, Any]], field: str = close) -> list[float]",
+  "    Pull one numeric column out of a candle list.",
+  "- sma(values: Sequence[float], period: int) -> Series",
+  "    Simple moving average.",
+  "- ema(values: Sequence[float], period: int) -> Series",
+  "    Exponential moving average, seeded with the first `period` SMA.",
+  "- rsi(values: Sequence[float], period: int = 14) -> Series",
+  "    Relative strength index (Wilder smoothing).",
+  "- macd(values: Sequence[float], fast: int = 12, slow: int = 26, signal: int = 9) -> dict[str, Series]",
+  "    MACD line, signal line and histogram, all aligned to `values`.",
+  "- bollinger(values: Sequence[float], period: int = 20, stddev: float = 2.0) -> dict[str, Series]",
+  "    Bollinger bands {upper, middle, lower} using the population standard deviation.",
+  "- atr(candles: Sequence[dict[str, Any]], period: int = 14) -> Series",
+  "    Average true range (Wilder) over candle dicts with high/low/close.",
+  "- vwap(candles: Sequence[dict[str, Any]]) -> Series",
+  "    Running VWAP over typical price; slice per session yourself for a daily reset.",
+  "- pct_change(values: Sequence[float]) -> Series",
+  "    Bar-over-bar percentage change (first element is None).",
+  "- now() -> str",
+  "    Current IST time as 'YYYY-MM-DD HH:MM:SS'.",
+  "- today() -> str",
+  "    Today's date in IST as YYYY-MM-DD.",
+  "- days_ago(n: int) -> str",
+  "    The date n days before today (IST) as YYYY-MM-DD.",
+  "- ymd(d: date | datetime) -> str",
+  "    Format a date or datetime as YYYY-MM-DD.",
+  "- to_ist(ts: str) -> datetime",
+  "    Parse a Kite timestamp ('2026-10-15T09:15:00+0530' or '+05:30') into an aware IST time.",
+  "- kite_get(path: str, params: dict[str, Any]? = None) -> Any",
+  "    Escape hatch: GET any Kite Connect read endpoint (e.g. '/user/margins/equity') → its data.",
+  "- pp(value: Any, limit: int? = 4000) -> None",
+  "    Print a value as compact JSON, truncated to `limit` characters (None = no limit).",
+  "- help_api() -> str",
+  "    One line per function: the full zapkite reference.",
+  "- is_nan(x: Any) -> bool",
+  "    True for None or NaN, handy when filtering indicator output.",
+  "",
+  "== Data source `nse`: NSE market data (15 minutes delayed) ==",
+  "",
+  "Gateway paths (GET only; sub-paths of a listed path are reads of the same kind):",
+  "  GET candles/continuous-futures",
+  "  GET candles/daily",
+  "  GET candles/intraday",
+  "  GET futures",
+  "  GET instruments/resolve",
+  "  GET instruments/search",
+  "  GET market/holidays",
+  "  GET market/status",
+  "  GET prices/day-ohlc",
+  "  GET prices/latest",
+  "",
+  "Library `slashnse` (imported as `n`):",
+  "",
+  "- instrument(ref: str) -> dict",
+  "    Instrument for a key, symbol, trade symbol, ISIN or index alias (raises InstrumentNotFound).",
+  "- resolve_symbol(ref: str) -> dict",
+  "    Same as instrument(): the instrument a plain symbol or alias resolves to.",
+  "- search_instruments(query: str, exchange: str? = None, instrument_type: str? = None, limit: int = 20, include_inactive: bool = False) -> list[dict]",
+  "    Instruments matching a name or symbol fragment: exact match first, then prefix matches.",
+  "- futures_list(underlying: str, include_expired: bool = False) -> list[dict]",
+  "    Futures of an underlying (NIFTY, BANKNIFTY, RELIANCE, …), nearest expiry first.",
+  "- ltp(instruments: str | list[str]) -> dict[str, float]",
+  "    Latest price per instrument → {\"NSE:RELIANCE\": 1520.5, …}, 15 minutes delayed.",
+  "- ltp_of(instrument: str) -> float",
+  "    Latest price of one instrument (raises InstrumentNotFound if there is none).",
+  "- latest(instruments: str | list[str]) -> dict[str, dict]",
+  "    Latest price with its bar time per instrument → {key: {price, time}} (time = IST bar open).",
+  "- ohlc(instruments: str | list[str]) -> dict[str, dict]",
+  "    Today's session so far per instrument → {key: {date, open, high, low, close, volume, oi,",
+  "- intraday_candles(instrument: str, interval: str | int = 15, days_back: int = 5, from_date: str? = None, to_date: str? = None, session: str = regular) -> list[dict]",
+  "    Intraday candles [{time (IST ISO, bar OPEN), open, high, low, close, volume, oi}] oldest first.",
+  "- daily_candles(instrument: str, days_back: int = 365, from_date: str? = None, to_date: str? = None) -> list[dict]",
+  "    Daily candles [{date, open, high, low, close, volume, oi, settlement_price, source, partial}] oldest first.",
+  "- continuous_futures(underlying: str, days_back: int = 365, from_date: str? = None, to_date: str? = None) -> list[dict]",
+  "    Daily candles of the rolling front-month future [{date, …, settlement_price, source, contract, expiry, partial}].",
+  "- market_status() -> dict",
+  "    Trading-day status: {now, trading_day, phase (pre_open|open|closed), holiday, feeds[{feed,",
+  "- holidays(year: int? = None) -> list[dict]",
+  "    NSE trading holidays of a year (default: this year) → [{date, description, exchanges}].",
+  "- closes(candles: Sequence[dict[str, Any]], field: str = close) -> list[float]",
+  "    Pull one numeric column out of a candle list.",
+  "- sma(values: Sequence[float], period: int) -> Series",
+  "    Simple moving average.",
+  "- ema(values: Sequence[float], period: int) -> Series",
+  "    Exponential moving average, seeded with the first `period` SMA.",
+  "- rsi(values: Sequence[float], period: int = 14) -> Series",
+  "    Relative strength index (Wilder smoothing).",
+  "- macd(values: Sequence[float], fast: int = 12, slow: int = 26, signal: int = 9) -> dict[str, Series]",
+  "    MACD line, signal line and histogram, all aligned to `values`.",
+  "- bollinger(values: Sequence[float], period: int = 20, stddev: float = 2.0) -> dict[str, Series]",
+  "    Bollinger bands {upper, middle, lower} using the population standard deviation.",
+  "- atr(candles: Sequence[dict[str, Any]], period: int = 14) -> Series",
+  "    Average true range (Wilder) over candle dicts with high/low/close.",
+  "- vwap(candles: Sequence[dict[str, Any]]) -> Series",
+  "    Running VWAP over typical price; slice per session yourself for a daily reset.",
+  "- pct_change(values: Sequence[float]) -> Series",
+  "    Bar-over-bar percentage change (first element is None).",
+  "- now() -> str",
+  "    Current IST time as 'YYYY-MM-DD HH:MM:SS'.",
+  "- today() -> str",
+  "    Today's IST date as 'YYYY-MM-DD'.",
+  "- days_ago(n: int) -> str",
+  "    The IST date n calendar days ago as 'YYYY-MM-DD'.",
+  "- ymd(d: date | datetime) -> str",
+  "    A date or datetime as 'YYYY-MM-DD'.",
+  "- to_ist(ts: str) -> datetime",
+  "    Parse an ISO timestamp (as returned in candle rows) into an IST datetime.",
+  "- meta() -> dict",
+  "    Metadata of the last call: {delayed, delay_seconds, data_as_of (newest stored minute, IST), missing?}.",
+  "- api_get(path: str, **params: Any) -> dict",
+  "    Escape hatch: GET one data endpoint (e.g. \"market/status\") → its full response envelope.",
+  "- pp(value: Any, limit: int? = 4000) -> None",
+  "    Print a value as compact JSON, truncated to `limit` characters (None = no limit).",
+  "- help_api() -> str",
+  "    One line per function: the full slashnse reference.",
+  "- is_nan(x: Any) -> bool",
+  "    True for None or NaN, handy when filtering indicator output.",
+  ""
+ ],
+ "signed out": [
+  401,
+  "Bearer error=\"invalid_token\", error_description=\"Authentication required\", resource_metadata=\"https://main.test/.well-known/oauth-protected-resource\""
+ ],
+ "absent": {
+  "/revoke": 404,
+  "/docs": 404,
+  "/mcp": 404
+ },
+ "login page": [
+  "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">",
+  "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+  "<meta name=\"robots\" content=\"noindex\"><title>Sign in · /markets</title>",
+  "<style>",
+  "  :root { color-scheme: light; --ink: #20251b; --muted: #62675f; --surface: #f7f6f2; --border: #e4e7dc;",
+  "          --select: #f6d64d; --button: #171a17; --negative: #a43c2f; --negative-surface: #f8e3df;",
+  "          --positive: #34432e; --positive-surface: #e6efdc; --ring: #4a6640; }",
+  "  body { margin: 0; background: #fff; color: var(--ink); font: 16px/1.6 \"Onest\", Arial, sans-serif;",
+  "         -webkit-font-smoothing: antialiased; }",
+  "  main { max-width: 28rem; margin: 10vh auto; padding: 0 20px; }",
+  "  h1 { font-family: \"Libre Baskerville\", Georgia, serif; font-weight: 500; font-size: 1.75rem;",
+  "       line-height: 1.2; letter-spacing: -.025em; margin: 1.4rem 0 .4rem; text-wrap: pretty; }",
+  "  .brand { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); text-decoration: none;",
+  "           font-weight: 500; font-size: 1.1rem; }",
+  "  .brand svg { height: 26px; width: auto; }",
+  "  .slash { display: inline-block; width: .424em; height: .8em; margin-right: .04em; vertical-align: -.12em;",
+  "           overflow: hidden; text-indent: 1em; background: currentColor;",
+  "           mask: url(\"data:image/svg+xml,%3Csvg%20width%3D%2260%22%20height%3D%22113%22%20viewBox%3D%220%200%2060%20113%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Cpath%20d%3D%22M39.5479%2080.2607H19.7744V112.829H0V80.2598H19.7734V32.5703H39.5479V80.2607ZM59.3213%2032.5693H39.5469V0H59.3213V32.5693Z%22%20fill%3D%22black%22%2F%3E%0A%3C%2Fsvg%3E\") center / contain no-repeat;",
+  "           -webkit-mask: url(\"data:image/svg+xml,%3Csvg%20width%3D%2260%22%20height%3D%22113%22%20viewBox%3D%220%200%2060%20113%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%0A%3Cpath%20d%3D%22M39.5479%2080.2607H19.7744V112.829H0V80.2598H19.7734V32.5703H39.5479V80.2607ZM59.3213%2032.5693H39.5469V0H59.3213V32.5693Z%22%20fill%3D%22black%22%2F%3E%0A%3C%2Fsvg%3E\") center / contain no-repeat; }",
+  "  .meta { color: var(--muted); }",
+  "  .err { background: var(--negative-surface); color: var(--negative); border-radius: 12px; padding: .7rem 1rem; }",
+  "  .ok { background: var(--positive-surface); color: var(--positive); border-radius: 12px; padding: .7rem 1rem; }",
+  "  label { display: block; margin: 1.2rem 0 .4rem; font-weight: 500; }",
+  "  input { width: 100%; box-sizing: border-box; min-height: 50px; padding: 0 20px; font: inherit;",
+  "          color: var(--ink); background: #fffef9; border: 1px solid var(--border); border-radius: 999px; }",
+  "  input:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }",
+  "  button { display: inline-flex; align-items: center; justify-content: center; min-height: 50px; padding: 0 21px;",
+  "           margin-top: 1.2rem; font: inherit; color: #fff; background: var(--button); border: 1px solid var(--button);",
+  "           border-radius: 999px; cursor: pointer; transition: background 160ms ease; }",
+  "  button:hover { background: #343a32; }",
+  "  button:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; }",
+  "</style></head><body><main>",
+  "<a class=\"brand\" href=\"https://web.example\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 341 174\" fill=\"#34432e\" aria-hidden=\"true\"><path d=\"M321.7 103.317V95.0774H299.058V63.705H288.6V53.5602H278.915V43.7356H258.948V35.0202H201.585V43.4187H183.203V53.5602H173.376V63.2264H156.227V56.0956H136.299V27.5724H129.009V17.7478H120.452V8.55696H106.191V0H55.4829V8.55696H37.5767V17.7478H28.5602V28.0478H0.338053C-0.422566 27.2872 0.338053 51.9756 0.338053 51.9756H19.6704V86.2035H27.5936V102.684H36.4674V112.508H45.9752V121.382H55.4829V128.671H67.843V155.927H75.9246V164.801H83.3723V173.358H129.009V164.484H139.468V154.659H149.926V136.404H134.08V144.835H120.136V155.61H92.0116V147.37H83.3723V130.89H91.6123V121.382H99.2185V112.508H107.554V102.684H116.016V93.3343H122.671V85.8897H129.957V78.1219H146.757V85.6932H155.631V127.486H165.931V144.835H174.647V155.61H184.947V164.801H193.979V173.358H266.555V165.2H277.013V154.659H287.155V144.518H296.979V122.967H308.23V128.671H340.398V103.317H321.7ZM119.343 75.428H110.945V84.6188H101.754V93.8097H92.2462V103.317H83.3723V112.825H61.8214V107.247H53.5814V97.318H44.0736V83.6681H37.5767V33.9109H46.926V25.354H56.7506V16.797H98.7431V26.3047H109.994V34.8617H119.343V75.428ZM281.767 130.89H274.164V140.081H264.97V149.905H253.779V159.571H204.913V149.905H193.098V140.081H182.887V124.551H174.013V77.6465H183.203V69.0895H193.028V59.7403H202.853V52.1341H249.124V61.4834H262.752V71.308H272.735V81.7665H281.767V130.89Z\"/><path d=\"M201.582 81.9258H229.696V90.6412H241.85V115.995H236.761V124.552H220.281V115.995H210.773V90.9581H201.582V81.9258Z\"/><path d=\"M53.4961 41.8828H81.6073V50.5982H93.7614V75.9522H88.6747V84.5092H72.1946V75.9522H62.6869V50.9152H53.4961V41.8828Z\"/></svg><span><span class=\"slash\" aria-hidden=\"true\">/</span>markets</span></a>",
+  "<h1>Connect your AI assistant to your /markets account</h1><p class='meta'>The assistant can read and analyse your market data and Zerodha account, run analysis scripts that keep files in your private /markets workspace, and set up the email alerts you ask for. It never places orders; you trade on Kite.</p><p class='meta'>Requested by <strong>Fake host</strong> (returns to client.example).</p><form method=\"post\" action=\"https://main.test/login/email\"><input type=\"hidden\" name=\"txn\" value=\"TXN\"><label for=\"email\">Email</label><input id=\"email\" name=\"email\" type=\"email\" autocomplete=\"email\" autofocus required><button type=\"submit\">Send code</button></form>",
+  "</main></body></html>"
+ ],
+ "/ initialize": {
+  "capabilities": {
+   "prompts": {
+    "listChanged": false
+   },
+   "resources": {
+    "listChanged": false,
+    "subscribe": false
+   },
+   "tools": {
+    "listChanged": false
+   }
+  },
+  "instructions": "/markets serves several Indian market data sources (channels) from one endpoint. Call list_data_channels to see which ones this user can use, read get_data_source_guide(channel) once, then answer by writing Python and running it with run_python(code, channel). If the user has not said which source to use and more than one could answer, ask them first. Print only compact results.",
+  "protocolVersion": "2025-06-18",
+  "serverInfo": {
+   "name": "slash-markets-kite"
+  }
+ },
+ "/ tools": [
+  {
+   "_meta": {
+    "securitySchemes": [
+     {
+      "type": "oauth2",
+      "scopes": [
+       "kite:read"
+      ]
+     }
+    ]
+   },
+   "annotations": {
+    "destructiveHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "List data sources"
+   },
+   "description": [
+    "The data sources (channels) the signed-in user can use right now, and the ones that need a",
+    "login first. Call it before the first run_python of a conversation, and again whenever",
+    "run_python reports an unknown or unavailable channel. Each channel gives its id (pass it as",
+    "`channel`), what it covers, whether it holds the user's own account data and how fresh its",
+    "prices are. If the user has not said which source to use and more than one listed channel",
+    "could answer, ask the user; do not pick silently."
+   ],
+   "inputSchema": {
+    "properties": {},
+    "type": "object",
+    "title": "list_data_channelsArguments"
+   },
+   "name": "list_data_channels",
+   "outputSchema": {
+    "properties": {
+     "channels": {
+      "items": {
+       "$ref": "#/$defs/ChannelInfo"
+      },
+      "title": "Channels",
+      "type": "array"
+     },
+     "unavailable": {
+      "items": {
+       "$ref": "#/$defs/UnavailableChannel"
+      },
+      "title": "Unavailable",
+      "type": "array"
+     },
+     "choosing": {
+      "title": "Choosing",
+      "type": "string"
+     },
+     "next": {
+      "title": "Next",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channels",
+     "unavailable",
+     "choosing",
+     "next"
+    ],
+    "type": "object",
+    "$defs": {
+     "ChannelInfo": {
+      "properties": {
+       "id": {
+        "title": "Id",
+        "type": "string"
+       },
+       "name": {
+        "title": "Name",
+        "type": "string"
+       },
+       "status": {
+        "title": "Status",
+        "type": "string"
+       },
+       "timing": {
+        "title": "Timing",
+        "type": "string"
+       },
+       "accountData": {
+        "title": "Accountdata",
+        "type": "boolean"
+       },
+       "covers": {
+        "title": "Covers",
+        "type": "string"
+       },
+       "library": {
+        "title": "Library",
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "name",
+       "status",
+       "timing",
+       "accountData",
+       "covers",
+       "library"
+      ],
+      "title": "ChannelInfo",
+      "type": "object"
+     },
+     "UnavailableChannel": {
+      "properties": {
+       "id": {
+        "title": "Id",
+        "type": "string"
+       },
+       "name": {
+        "title": "Name",
+        "type": "string"
+       },
+       "reason": {
+        "title": "Reason",
+        "type": "string"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       },
+       "connectUrl": {
+        "title": "Connecturl",
+        "type": "string"
+       },
+       "covers": {
+        "title": "Covers",
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "name",
+       "reason",
+       "message",
+       "covers"
+      ],
+      "title": "UnavailableChannel",
+      "type": "object"
+     }
+    },
+    "title": "ChannelList"
+   },
+   "title": "List data sources"
+  },
+  {
+   "_meta": {
+    "securitySchemes": [
+     {
+      "type": "oauth2",
+      "scopes": [
+       "kite:read"
+      ]
+     }
+    ]
+   },
+   "annotations": {
+    "destructiveHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Guide for a data source"
+   },
+   "description": [
+    "The guide for one data source: how to write scripts for it, its identifiers, limits, errors,",
+    "worked examples and the exact function reference of its Python library. Call it once per",
+    "channel before the first run_python on that channel, and again when a script fails on a",
+    "function name or argument. Leave `topic` empty for the whole guide; pass a word from one of",
+    "the guide's section headings (for example \"errors\", \"options\", \"watchers\") or \"reference\"",
+    "(function signatures only) to get just that part."
+   ],
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "type": "string",
+      "enum": [
+       "kite",
+       "nse"
+      ],
+      "description": "Id of the data source to use, from list_data_channels. Required; if the user has not said which source to use and more than one could answer, ask them first."
+     },
+     "topic": {
+      "default": "",
+      "title": "Topic",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel"
+    ],
+    "type": "object",
+    "title": "get_data_source_guideArguments"
+   },
+   "name": "get_data_source_guide",
+   "title": "Guide for a data source"
+  },
+  {
+   "_meta": {
+    "securitySchemes": [
+     {
+      "type": "oauth2",
+      "scopes": [
+       "kite:read"
+      ]
+     }
+    ]
+   },
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Run Python on market data"
+   },
+   "description": [
+    "Run a Python 3 script in the /markets sandbox against ONE data source (`channel`) and return what it prints. Use it for any question about Indian markets or the user's broker account.",
+    "",
+    "BEFORE THE FIRST CALL",
+    "- Call list_data_channels to see which data sources this user can use, then get_data_source_guide(channel) for the one you will use. The guide holds the library's functions, identifiers, limits and worked examples; scripts written without it usually fail. Reading it once per channel per conversation is enough.",
+    "- Choosing the channel: if the user named a data source, use it. If only one channel is available, use it. Pick a channel yourself ONLY when the user explicitly asks about their own account (their positions, holdings, funds, orders, trades, P&L: these need a channel with account data) or when just one channel covers the data asked for (for example option chains or commodities). In every other case ASK the user which data source they want before running anything, and keep their answer for the rest of the conversation. Price, chart, analysis and opinion questions (\"should I buy\", \"can I buy\", \"is it a good time to sell\") are market questions that several sources can answer; never read them as account questions.",
+    "",
+    "HOW TO USE",
+    "- `channel` is required. A run mounts only that channel's library (\"kite\" → `import zapkite as z`, \"nse\" → `import slashnse as n`); the others are not importable in the same run. Access is wired in through a local gateway, so never ask for, print or hard-code credentials. Standard library only (json, statistics, math, datetime, csv, sqlite3, collections); pandas/numpy are NOT installed.",
+    "- Write a COMPLETE script, do the computation IN it and print ONLY the compact result (a small dict via json.dumps, or a few lines). NEVER print raw candle lists, full chains or whole holdings; every printed byte lands in your context. Aggregate, filter, round.",
+    "- Scripts can create, overwrite or delete files in the signed-in user's persistent workspace. Files persist between calls; overwritten or deleted files may not be recoverable. Arbitrary network destinations are unavailable.",
+    "- One question may need several scripts; call this tool once per script and compose the answer yourself. A failing script returns its traceback as an error: fix the code and retry; if it keeps failing, tell the user plainly what could not be done.",
+    "- Nothing here can place, modify or cancel orders. If asked to trade, say so; the user trades with their broker.",
+    ""
+   ],
+   "inputSchema": {
+    "properties": {
+     "code": {
+      "title": "Code",
+      "type": "string"
+     },
+     "channel": {
+      "type": "string",
+      "enum": [
+       "kite",
+       "nse"
+      ],
+      "description": "Id of the data source to use, from list_data_channels. Required; if the user has not said which source to use and more than one could answer, ask them first."
+     },
+     "timeout_seconds": {
+      "default": 0,
+      "title": "Timeout Seconds",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "code",
+     "channel"
+    ],
+    "type": "object",
+    "title": "run_pythonArguments"
+   },
+   "name": "run_python",
+   "title": "Run Python on market data"
+  },
+  {
+   "_meta": {
+    "securitySchemes": [
+     {
+      "type": "oauth2",
+      "scopes": [
+       "kite:read"
+      ]
+     }
+    ]
+   },
+   "annotations": {
+    "destructiveHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Zerodha connection status"
+   },
+   "description": [
+    "Who is signed in and whether their Zerodha (Kite) session is usable right now.",
+    "",
+    "Call this when run_python reports a TokenExpired or session problem, or when the user asks",
+    "about their connection. If the session is expired or not connected, relay the returned",
+    "`message` and `appUrl`: the user logs in to Zerodha from the /markets app, never by pasting",
+    "credentials into this chat."
+   ],
+   "inputSchema": {
+    "properties": {},
+    "type": "object",
+    "title": "auth_statusArguments"
+   },
+   "name": "auth_status",
+   "outputSchema": {
+    "properties": {
+     "signedIn": {
+      "title": "Signedin",
+      "type": "boolean"
+     },
+     "email": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Email"
+     },
+     "broker": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Broker"
+     },
+     "kiteUserId": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Kiteuserid"
+     },
+     "sessionExpiresAt": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sessionexpiresat"
+     },
+     "appUrl": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Appurl"
+     },
+     "message": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Message"
+     }
+    },
+    "required": [
+     "signedIn",
+     "email",
+     "broker",
+     "kiteUserId",
+     "sessionExpiresAt",
+     "appUrl",
+     "message"
+    ],
+    "type": "object",
+    "title": "AuthStatus"
+   },
+   "title": "Zerodha connection status"
+  },
+  {
+   "_meta": {
+    "securitySchemes": [
+     {
+      "type": "oauth2",
+      "scopes": [
+       "kite:read"
+      ]
+     }
+    ],
+    "openai/profile": true
+   },
+   "annotations": {
+    "destructiveHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "Signed-in /markets account"
+   },
+   "description": [
+    "The signed-in /markets account: a stable opaque id plus the user's name and email. Hosts use",
+    "it to label which account is connected; prefer auth_status for anything about the Zerodha session."
+   ],
+   "inputSchema": {
+    "properties": {},
+    "type": "object",
+    "title": "profileArguments"
+   },
+   "name": "profile",
+   "outputSchema": {
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "email": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Email"
+     }
+    },
+    "required": [
+     "id"
+    ],
+    "type": "object",
+    "title": "Profile",
+    "additionalProperties": false
+   },
+   "title": "Signed-in /markets account"
+  },
+  {
+   "_meta": {
+    "securitySchemes": [
+     {
+      "type": "oauth2",
+      "scopes": [
+       "kite:read"
+      ]
+     }
+    ]
+   },
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": true,
+    "readOnlyHint": false,
+    "title": "Create a market watcher"
+   },
+   "description": [
+    "Create a market watcher: a background check that runs a Python script on a schedule during",
+    "that market's hours (NSE/BSE 09:15–15:30, NFO/BFO 09:15–15:45, CDS 09:00–17:00, MCX",
+    "09:00–23:55 IST, Mon–Fri, exchange holidays skipped) and EMAILS the user when its condition",
+    "BECOMES true. Use it when the user asks to be alerted, notified or watched about a market",
+    "condition (price level, indicator cross, OI change).",
+    "",
+    "`channel` is the data source the script runs against, chosen exactly as for run_python (ask",
+    "the user when they have not said and more than one source could answer). A watcher on a",
+    "delayed source reacts that much later; say so. A watcher on the broker source pauses when the",
+    "broker session expires and resumes by itself after the next login; other sources keep running.",
+    "`market` is auto-detected from the script (MCX for commodities, CDS for currency, NFO for",
+    "options/futures, else NSE); pass NSE, BSE, NFO, BFO, MCX, CDS or BCD to override.",
+    "",
+    "`script` runs in the same sandbox as run_python with that channel's library, once every",
+    "`check_every_minutes`, so KEEP IT CHEAP: one or two API calls, no loops over option chains.",
+    "Resolve keys ONCE now and hard-code them in the script. Its LAST printed line MUST be exactly",
+    "one JSON object: {\"met\": <bool>, \"value\": <current number, optional>, \"detail\": \"<short note, optional>\"}",
+    "Print nothing after that line. The script is validated with one immediate dry run; if the",
+    "output violates the contract, creation is rejected and the output is returned so you can fix",
+    "the script and retry.",
+    "",
+    "Alert semantics (explain to the user): the first check is a BASELINE and never alerts; a",
+    "condition already true at creation must become false and then true again. One email per",
+    "not-met→met transition with a minimum gap between alerts; the watcher expires after",
+    "`expires_in_days`.",
+    "",
+    "The dry run and scheduled scripts can create, overwrite or delete files in the user's",
+    "persistent workspace, just like run_python. Keep file changes within the user's request;",
+    "overwritten or deleted files may not be recoverable.",
+    "",
+    "You canNOT modify, pause, resume or cancel watchers; the user does that on the watchers page.",
+    "ALWAYS show the user the returned pageUrl after creating one."
+   ],
+   "inputSchema": {
+    "properties": {
+     "symbol": {
+      "title": "Symbol",
+      "type": "string"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "script": {
+      "title": "Script",
+      "type": "string"
+     },
+     "check_every_minutes": {
+      "default": 1,
+      "title": "Check Every Minutes",
+      "type": "integer"
+     },
+     "expires_in_days": {
+      "default": 30,
+      "title": "Expires In Days",
+      "type": "integer"
+     },
+     "market": {
+      "default": "auto",
+      "title": "Market",
+      "type": "string"
+     },
+     "channel": {
+      "type": "string",
+      "enum": [
+       "kite",
+       "nse"
+      ],
+      "description": "Id of the data source to use, from list_data_channels. Required; if the user has not said which source to use and more than one could answer, ask them first."
+     }
+    },
+    "required": [
+     "symbol",
+     "label",
+     "script",
+     "channel"
+    ],
+    "type": "object",
+    "title": "create_watcherArguments"
+   },
+   "name": "create_watcher",
+   "outputSchema": {
+    "properties": {
+     "created": {
+      "title": "Created",
+      "type": "boolean"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "watcher": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Watcher"
+     }
+    },
+    "required": [
+     "created",
+     "error",
+     "watcher"
+    ],
+    "type": "object",
+    "title": "WatcherCreated"
+   },
+   "title": "Create a market watcher"
+  },
+  {
+   "_meta": {
+    "securitySchemes": [
+     {
+      "type": "oauth2",
+      "scopes": [
+       "kite:read"
+      ]
+     }
+    ]
+   },
+   "annotations": {
+    "destructiveHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "List market watchers"
+   },
+   "description": [
+    "List every watcher of the signed-in user: status (ARMED / PAUSED / ERROR / EXPIRED / CANCELLED),",
+    "condition, last checked value and detail, alert history. Read-only. Pause, resume, cancel and",
+    "edit exist only on the watchers page; send the user the pageUrl when they ask for a change."
+   ],
+   "inputSchema": {
+    "properties": {},
+    "type": "object",
+    "title": "list_watchersArguments"
+   },
+   "name": "list_watchers",
+   "outputSchema": {
+    "properties": {
+     "watchers": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Watchers",
+      "type": "array"
+     },
+     "pageUrl": {
+      "title": "Pageurl",
+      "type": "string"
+     },
+     "managing": {
+      "title": "Managing",
+      "type": "string"
+     }
+    },
+    "required": [
+     "watchers",
+     "pageUrl",
+     "managing"
+    ],
+    "type": "object",
+    "title": "WatcherList"
+   },
+   "title": "List market watchers"
+  }
+ ],
+ "/nse initialize": {
+  "capabilities": {
+   "prompts": {
+    "listChanged": false
+   },
+   "resources": {
+    "listChanged": false,
+    "subscribe": false
+   },
+   "tools": {
+    "listChanged": false
+   }
+  },
+  "instructions": "/markets NSE data sandbox: answer Indian market data questions (NSE stocks, indices, futures; 15 min delayed) by writing Python against `slashnse` and running it with run_python. Print only compact results.",
+  "protocolVersion": "2025-06-18",
+  "serverInfo": {
+   "name": "slash-markets-nse"
+  }
+ },
+ "/nse tools": [
+  {
+   "_meta": {
+    "securitySchemes": [
+     {
+      "type": "oauth2",
+      "scopes": [
+       "kite:read"
+      ]
+     }
+    ]
+   },
+   "annotations": {
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": false,
+    "title": "Run Python against NSE market data"
+   },
+   "description": [
+    "Run a Python 3 script in the /markets NSE data sandbox and return what it prints. Use it for ANY Indian market data question this server covers: NSE stocks (all series), NSE indices (NIFTY 50, NIFTY BANK, FINNIFTY, sectoral...) and NFO index/stock FUTURES: latest prices, today's OHLC and change vs NSE's official previous close, intraday candles (1-60 min), daily candles with NSE's official closes and futures settlement prices, continuous front-month futures, instrument lookup, market status and holidays. Data is 15 MINUTES DELAYED. There is NO broker account here (no positions, holdings, funds, orders) and NO options, depth, BSE or MCX.",
+    "",
+    "HOW TO USE",
+    "- Write a COMPLETE script that does `import slashnse as n`. It is pre-installed and read-only; data access is wired in through a local gateway, so never ask for, print or hard-code credentials. Standard library only (json, statistics, math, datetime, csv, sqlite3, collections); pandas/numpy are NOT installed.",
+    "- Do the computation IN the script and print ONLY the compact result (a small dict via json.dumps, or a few lines). NEVER print raw candle lists; every printed byte lands in your context. Aggregate, filter, round.",
+    "- Scripts can create, overwrite, or delete files in the signed-in user's persistent workspace. Files persist between calls. Arbitrary network destinations are unavailable.",
+    "- One question may need several scripts; call this tool once per script and compose the answer yourself. A failing script returns its traceback as an error: fix the code and retry; if it keeps failing, tell the user plainly what could not be done.",
+    "- Each script has a budget of about 40 data requests (CallBudgetExceeded): pass many instruments to ONE n.ltp([...]) / n.ohlc([...]) call (200 per request) instead of looping.",
+    "- REFS: \"NSE:RELIANCE\", \"RELIANCE\", \"NIFTY\" / \"BANKNIFTY\" / \"FINNIFTY\" / \"MIDCPNIFTY\" / \"NIFTYNXT50\" (index aliases), \"NSE_IDX:NIFTY 50\", a futures trade symbol \"NIFTY29DEC26FUT\", an ISIN. Unknown refs raise InstrumentNotFound (single calls) or are listed in n.meta()[\"missing\"] (batch calls); try n.search_instruments(q). Futures: n.futures_list(\"NIFTY\")[0] is the front month; n.continuous_futures(\"NIFTY\") for history across expiries.",
+    "- ACCURACY: daily rows carry source \"official\" (NSE's end-of-day file) or \"computed\" (from the minute feed, normally today, partial=True until the day's last bar). NSE's official close is NOT the last trade (closing auction / VWAP rules), so quote official closes from daily rows or ohlc()[\"official_close\"]; ohlc() change/change_pct are against NSE's official previous close. Candle times are IST bar OPEN times.",
+    "- Hours: NSE cash and indices 09:15-15:30 IST (closing auction to 15:40, post-close to 16:00), NFO futures 09:15-15:45, Mon-Fri except holidays; check n.market_status(). Money is ₹. Always tell the user prices are 15 minutes delayed and give n.meta()[\"data_as_of\"] when timing matters.",
+    "- Nothing here can place orders.",
+    "",
+    "slashnse REFERENCE (exact signatures; n.<name>):",
+    "- instrument(ref: str) -> dict",
+    "    Instrument for a key, symbol, trade symbol, ISIN or index alias (raises InstrumentNotFound).",
+    "- resolve_symbol(ref: str) -> dict",
+    "    Same as instrument(): the instrument a plain symbol or alias resolves to.",
+    "- search_instruments(query: str, exchange: str? = None, instrument_type: str? = None, limit: int = 20, include_inactive: bool = False) -> list[dict]",
+    "    Instruments matching a name or symbol fragment: exact match first, then prefix matches.",
+    "- futures_list(underlying: str, include_expired: bool = False) -> list[dict]",
+    "    Futures of an underlying (NIFTY, BANKNIFTY, RELIANCE, …), nearest expiry first.",
+    "- ltp(instruments: str | list[str]) -> dict[str, float]",
+    "    Latest price per instrument → {\"NSE:RELIANCE\": 1520.5, …}, 15 minutes delayed.",
+    "- ltp_of(instrument: str) -> float",
+    "    Latest price of one instrument (raises InstrumentNotFound if there is none).",
+    "- latest(instruments: str | list[str]) -> dict[str, dict]",
+    "    Latest price with its bar time per instrument → {key: {price, time}} (time = IST bar open).",
+    "- ohlc(instruments: str | list[str]) -> dict[str, dict]",
+    "    Today's session so far per instrument → {key: {date, open, high, low, close, volume, oi,",
+    "- intraday_candles(instrument: str, interval: str | int = 15, days_back: int = 5, from_date: str? = None, to_date: str? = None, session: str = regular) -> list[dict]",
+    "    Intraday candles [{time (IST ISO, bar OPEN), open, high, low, close, volume, oi}] oldest first.",
+    "- daily_candles(instrument: str, days_back: int = 365, from_date: str? = None, to_date: str? = None) -> list[dict]",
+    "    Daily candles [{date, open, high, low, close, volume, oi, settlement_price, source, partial}] oldest first.",
+    "- continuous_futures(underlying: str, days_back: int = 365, from_date: str? = None, to_date: str? = None) -> list[dict]",
+    "    Daily candles of the rolling front-month future [{date, …, settlement_price, source, contract, expiry, partial}].",
+    "- market_status() -> dict",
+    "    Trading-day status: {now, trading_day, phase (pre_open|open|closed), holiday, feeds[{feed,",
+    "- holidays(year: int? = None) -> list[dict]",
+    "    NSE trading holidays of a year (default: this year) → [{date, description, exchanges}].",
+    "- closes(candles: Sequence[dict[str, Any]], field: str = close) -> list[float]",
+    "    Pull one numeric column out of a candle list.",
+    "- sma(values: Sequence[float], period: int) -> Series",
+    "    Simple moving average.",
+    "- ema(values: Sequence[float], period: int) -> Series",
+    "    Exponential moving average, seeded with the first `period` SMA.",
+    "- rsi(values: Sequence[float], period: int = 14) -> Series",
+    "    Relative strength index (Wilder smoothing).",
+    "- macd(values: Sequence[float], fast: int = 12, slow: int = 26, signal: int = 9) -> dict[str, Series]",
+    "    MACD line, signal line and histogram, all aligned to `values`.",
+    "- bollinger(values: Sequence[float], period: int = 20, stddev: float = 2.0) -> dict[str, Series]",
+    "    Bollinger bands {upper, middle, lower} using the population standard deviation.",
+    "- atr(candles: Sequence[dict[str, Any]], period: int = 14) -> Series",
+    "    Average true range (Wilder) over candle dicts with high/low/close.",
+    "- vwap(candles: Sequence[dict[str, Any]]) -> Series",
+    "    Running VWAP over typical price; slice per session yourself for a daily reset.",
+    "- pct_change(values: Sequence[float]) -> Series",
+    "    Bar-over-bar percentage change (first element is None).",
+    "- now() -> str",
+    "    Current IST time as 'YYYY-MM-DD HH:MM:SS'.",
+    "- today() -> str",
+    "    Today's IST date as 'YYYY-MM-DD'.",
+    "- days_ago(n: int) -> str",
+    "    The IST date n calendar days ago as 'YYYY-MM-DD'.",
+    "- ymd(d: date | datetime) -> str",
+    "    A date or datetime as 'YYYY-MM-DD'.",
+    "- to_ist(ts: str) -> datetime",
+    "    Parse an ISO timestamp (as returned in candle rows) into an IST datetime.",
+    "- meta() -> dict",
+    "    Metadata of the last call: {delayed, delay_seconds, data_as_of (newest stored minute, IST), missing?}.",
+    "- api_get(path: str, **params: Any) -> dict",
+    "    Escape hatch: GET one data endpoint (e.g. \"market/status\") → its full response envelope.",
+    "- pp(value: Any, limit: int? = 4000) -> None",
+    "    Print a value as compact JSON, truncated to `limit` characters (None = no limit).",
+    "- help_api() -> str",
+    "    One line per function: the full slashnse reference.",
+    "- is_nan(x: Any) -> bool",
+    "    True for None or NaN, handy when filtering indicator output."
+   ],
+   "inputSchema": {
+    "properties": {
+     "code": {
+      "title": "Code",
+      "type": "string"
+     },
+     "timeout_seconds": {
+      "default": 0,
+      "title": "Timeout Seconds",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "code"
+    ],
+    "type": "object",
+    "title": "run_pythonArguments"
+   },
+   "name": "run_python",
+   "title": "Run Python against NSE market data"
+  },
+  {
+   "_meta": {
+    "securitySchemes": [
+     {
+      "type": "oauth2",
+      "scopes": [
+       "kite:read"
+      ]
+     }
+    ]
+   },
+   "annotations": {
+    "destructiveHint": false,
+    "openWorldHint": false,
+    "readOnlyHint": true,
+    "title": "/markets sign-in status"
+   },
+   "description": [
+    "Who is signed in to /markets. The NSE data tools need no broker login; call this when",
+    "run_python reports a sign-in problem or the user asks which account is connected."
+   ],
+   "inputSchema": {
+    "properties": {},
+    "type": "object",
+    "title": "auth_statusArguments"
+   },
+   "name": "auth_status",
+   "outputSchema": {
+    "properties": {
+     "signedIn": {
+      "title": "Signedin",
+      "type": "boolean"
+     },
+     "email": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Email"
+     },
+     "appUrl": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Appurl"
+     },
+     "message": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Message"
+     }
+    },
+    "required": [
+     "signedIn",
+     "email",
+     "appUrl",
+     "message"
+    ],
+    "type": "object",
+    "title": "NseAuthStatus"
+   },
+   "title": "/markets sign-in status"
+  }
+ ],
+ "guide kite": [
+  "# Data source `kite`: Zerodha (Kite) (live)",
+  "",
+  "Scripts for this source run with run_python(code, channel=\"kite\") and start with `import zapkite as z`. No other data library is importable in that run. Where this guide says what \"this server\" has or lacks, it means this data source; list_data_channels shows the user's other sources.",
+  "",
+  "# /markets Kite data via Python",
+  "",
+  "You have one data tool: **`run_python(code, channel=\"kite\")`**. It executes your",
+  "Python on /markets' server, where the user's Kite session is already wired in through",
+  "a local gateway, and returns whatever the script printed. The data never enters your",
+  "context unless you print it, so for any question that needs more than one number",
+  "write a script and **print the conclusion**, not the rows.",
+  "",
+  "The /markets connector serves several data sources (\"channels\") from one endpoint,",
+  "and this guide covers the Zerodha (Kite) one. `list_data_channels` shows which",
+  "sources the user can use right now; `get_data_source_guide(channel)` returns the",
+  "guide for any of them. Pass `channel=\"kite\"` on every `run_python` and",
+  "`create_watcher` call written from this guide. **Choosing the source:** use the one",
+  "the user named; if only one is available, use it. Pick a source yourself only when",
+  "the user explicitly asks about their own account (their positions, holdings, funds,",
+  "orders, trades or P&L exist only on a broker source) or when just one source covers",
+  "the data (for example option chains or commodities). In every other case ask the",
+  "user which data source they want and keep their answer for the rest of the",
+  "conversation. Price, chart, analysis and opinion questions (\"should I buy\", \"can I",
+  "buy\", \"is it a good time to sell\") are market questions several sources can answer;",
+  "never read them as account questions.",
+  "",
+  "More tools exist: `auth_status` (who is signed in, whether the Zerodha session is",
+  "usable, the web-app link) and the watcher pair `create_watcher` / `list_watchers`.",
+  "",
+  "## Model the question as a function",
+  "",
+  "The user's question is a function specification. Write that function, run it",
+  "once, print the answer. Before writing anything, ask: *what would a single",
+  "function that answers this whole question look like?* Then write that function,",
+  "including every decision you would otherwise make by reading intermediate output.",
+  "",
+  "**The anti-pattern**: using the tool as a remote procedure call.",
+  "",
+  "```python",
+  "pp(z.option_chain(\"NIFTY\"))  # 21 strikes into your context, you find ATM…",
+  "pp(z.option_candles(11234, 15))  # …then 50 bars more",
+  "```",
+  "",
+  "Two round trips, thousands of tokens of rows, and the user asked one sentence.",
+  "",
+  "**Composed**: same question, one call, the data stays on the server.",
+  "",
+  "```python",
+  "import json, zapkite as z",
+  "",
+  "",
+  "def answer():",
+  "    ch = z.option_chain(\"NIFTY\", strikes_around=3)",
+  "    spot = ch[\"spot\"]",
+  "    atm = min(ch[\"strikes\"], key=lambda r: abs(r[\"strike\"] - spot))",
+  "    ce = atm[\"ce\"]",
+  "    if not ce:",
+  "        return f\"no CE quote at {atm['strike']:.0f}\"",
+  "    bars = z.option_candles(ce[\"key\"], 15, days_back=1)",
+  "    if not bars:",
+  "        return f\"{ce['tradingsymbol']}: no bars today (holiday or pre-open)\"",
+  "    first, last = bars[0][\"close\"], bars[-1][\"close\"]",
+  "    oi_chg = bars[-1].get(\"oi\", 0) - bars[0].get(\"oi\", 0)",
+  "    return (",
+  "        f\"{ce['tradingsymbol']} ({ch['expiry']}): {first} -> {last} \"",
+  "        f\"({(last / first - 1) * 100:+.1f}%), OI {oi_chg:+,}, IV {ce['iv']:.1%}, \"",
+  "        f\"delta {ce['delta']:.2f}, spot {spot}\"",
+  "    )",
+  "",
+  "",
+  "print(answer())",
+  "```",
+  "",
+  "```",
+  "NIFTY25OCT24700CE (2026-10-27): 194.15 -> 108.0 (-44.4%), OI +9,224,215, IV 15.2%, delta 0.53, spot 24712.5",
+  "```",
+  "",
+  "Writing it as `def answer():` is a useful habit: it makes early returns available",
+  "for the empty and error branches, and it forces the question to have one shape.",
+  "",
+  "### Decisions go in the script",
+  "",
+  "| The urge | The code |",
+  "| --- | --- |",
+  "| fetch the chain to find ATM | `min(ch[\"strikes\"], key=lambda r: abs(r[\"strike\"] - ch[\"spot\"]))` |",
+  "| fetch the expiry list to pick one | `z.nearest_expiry(\"NIFTY\")`, or `z.expiry_list(\"NIFTY\")[1]` |",
+  "| read positions to find the worst | `min(z.positions(), key=lambda p: p[\"pnl\"])` |",
+  "| see which strikes matter | `sorted(rows, key=lambda r: -((r[\"ce\"] or {}).get(\"oi\") or 0))[:3]` |",
+  "| check there is data before using it | `if not rows: return \"nothing open\"` |",
+  "",
+  "A dependent lookup is not a reason to split a script. The sandbox reads its own",
+  "intermediate values for free; you do not.",
+  "",
+  "### Be defensive, not exploratory",
+  "",
+  "You cannot see the data before you write the code, so handle what might be there:",
+  "`try/except z.ZapKiteError` around a fetch that can fail, `.get(key)` for anything",
+  "optional, an explicit branch for the empty case. A script that covers the empty",
+  "account, the closed position and the missing data plan inline is one call; a",
+  "script that discovers them is three.",
+  "",
+  "Loop over instruments inside the script rather than asking about them one at a",
+  "time: the whole portfolio in one pass costs the same round trip as one row.",
+  "",
+  "### Print the answer, not the working",
+  "",
+  "Print the conclusion and the few numbers supporting it. Candle lists, chains and",
+  "intermediate arrays stay in the sandbox. Output over 64 KB is truncated.",
+  "",
+  "### When a second call is justified",
+  "",
+  "A traceback you need to fix, or a genuine follow-up question from the user. Not",
+  "\"now let me fetch the next thing.\"",
+  "",
+  "## Mechanics",
+  "",
+  "- Start every script with `import zapkite as z` (plus `json`, `statistics`, `math`,",
+  "  `datetime` as needed). Standard library only; no pandas, no numpy.",
+  "- A failing script returns its traceback as an error result. Read it and send a",
+  "  corrected script.",
+  "- Files persist in the working directory between calls: save big fetched data in",
+  "  one script, read it back in the next.",
+  "- Scripts are killed after 60 s by default; pass `timeout_seconds` up to 180 for",
+  "  long candle pulls.",
+  "- Each script has a budget of about 40 Kite requests (`CallBudgetExceeded`",
+  "  otherwise). Batch quote keys into one `z.ltp([...])`, keep `strikes_around` small,",
+  "  use wider candle intervals.",
+  "- Kite rate limits are shared by every /markets user on one app key: quotes 1 request/s,",
+  "  candles 3/s. `RateLimited` means wait a few seconds, not retry in a loop.",
+  "- `print(z.help_api())` lists every function with its first doc line.",
+  "- Zerodha access is read-only: there is no order placement, modification or",
+  "  cancellation, and no tool places orders. Never say or imply that you placed,",
+  "  changed or cancelled an order. Only when the user asks to trade, say that",
+  "  /markets cannot do it for them and offer the /markets app's \"Trade on Kite\" link: `<appUrl>/?trade=1&exchange=NSE&tradingsymbol=INFY&side=BUY&quantity=5&product=CNC&order_type=MARKET`",
+  "  (`appUrl` comes from `auth_status`; add `price=` for LIMIT/SL and",
+  "  `trigger_price=` for SL/SL-M; exchange NSE/BSE/NFO/BFO/CDS/MCX). It opens",
+  "  Zerodha's own Kite window where the user reviews and places the order",
+  "  themselves. Tell them to open it in Safari or Chrome, not an in-app browser.",
+  "- `run_python` can create, overwrite, or delete files in the user's persistent",
+  "  workspace. It is therefore a write-capable, potentially destructive tool;",
+  "  overwritten or deleted files may not be recoverable. Limit file changes to",
+  "  the requested analysis and preserve existing files unless changing them is",
+  "  necessary and authorized. Arbitrary network access is unavailable; the gateway",
+  "  is limited to the connected user's allowed Kite read endpoints.",
+  "- Use `create_watcher` for scheduled checks and emails; `run_python` does not",
+  "  create watchers or schedule notifications.",
+  "",
+  "## Errors that mean something",
+  "",
+  "| Exception | Meaning | What to tell the user |",
+  "| --- | --- | --- |",
+  "| `TokenExpired` | The Zerodha session ended (Kite clears every session during its overnight reset, usually 05:30–07:30 IST) or the user disconnected. | Log in to Zerodha again from the /markets web app (`auth_status` gives the link). Nothing in a script can refresh it. |",
+  "| `DataPlanMissing` | Kite returned \"Insufficient permission\" for candles or quotes: the Connect app lacks the market-data plan. | Account reads still work; market data needs the plan. |",
+  "| `InstrumentNotFound` | No instrument matched the key, token or symbol. | Try `z.search_instruments(q)`. |",
+  "| `RateLimited` / `CallBudgetExceeded` | See Mechanics. | Fetch less, batch more. |",
+  "",
+  "## Instruments: keys, symbols, markets",
+  "",
+  "Kite addresses an instrument by **`EXCHANGE:TRADINGSYMBOL`** (a *key*) or by its",
+  "numeric `instrument_token`. Both work everywhere a function takes an instrument,",
+  "and so does a plain symbol, which `z.resolve_symbol` maps:",
+  "",
+  "| You write | Resolves to |",
+  "| --- | --- |",
+  "| `\"TCS\"`, `\"INFY\"` | the NSE share (`NSE:TCS`); pass `exchange=\"BSE\"` for the BSE listing |",
+  "| `\"NIFTY\"`, `\"BANKNIFTY\"`, `\"FINNIFTY\"`, `\"SENSEX\"` | the spot index (`NSE:NIFTY 50`, `BSE:SENSEX`); pass `exchange=\"NFO\"` for the front future |",
+  "| `\"GOLD\"`, `\"CRUDEOIL\"`, `\"SILVER\"`, `\"NATURALGAS\"` | the nearest MCX future (`MCX:GOLD25DECFUT`) |",
+  "| `\"USDINR\"`, `\"EURINR\"` | the nearest CDS currency future |",
+  "| `\"NFO:NIFTY25OCT24700CE\"`, `\"MCX:GOLD25DECFUT\"` | used as-is |",
+  "",
+  "Exchanges served: `NSE`, `BSE` (stocks, ETFs, indices), `NFO`, `BFO` (index and",
+  "stock futures and options), `MCX` (commodities), `CDS`, `BCD` (currency). Option",
+  "*underlyings* are plain names (`NIFTY`, `RELIANCE`, `GOLD`, `USDINR`);",
+  "`z.list_underlyings(\"index\" | \"stock\" | \"commodity\" | \"currency\")` lists them.",
+  "",
+  "```python",
+  "z.resolve_symbol(",
+  "    symbol, exchange=None",
+  ")  # -> {key, exchange, tradingsymbol, name, instrument_token, kind, expiry, strike, lot_size} or None",
+  "z.instrument(ref)  # same row for a key / token / symbol; raises InstrumentNotFound",
+  "z.search_instruments(q, exchange=None, instrument_type=None, limit=20, include_expired=False)",
+  "z.find_option_contracts(underlying, expiry=None, option_type=None, strike=None, exchange=None)",
+  "z.futures_list(",
+  "    underlying",
+  ")  # live futures, nearest first; z.expiry_list / z.nearest_expiry for options",
+  "z.market_status()  # {now_ist, markets: {NFO: {open, phase, opens, closes, next_change, holiday}, …}, holiday_aware, source}",
+  "```",
+  "",
+  "Hours (Mon–Fri): NSE/BSE cash 09:15–15:30; NFO/BFO derivatives 09:15–15:45 (an index",
+  "contract expiring that day stops at 15:30); CDS/BCD 09:00–17:00; MCX 09:00–23:55",
+  "(23:30 from mid-March to early November) IST. Holidays are modelled: `z.market_status()`",
+  "reads the exchange calendar (hours from the latest circulars + holiday list) and returns",
+  "`{markets: {NFO: {open, phase, opens, closes, next_change, holiday, index_expiry_close}, …},",
+  "holiday_aware, source}`. Every run_python result also carries a `--- market ---` line with",
+  "each exchange's state right now. Say open/closed ONLY from those — never from the clock in",
+  "your head. Off-hours, quotes are the last traded price. Money is ₹. Trading symbols in",
+  "positions look like `NIFTY25OCT24700CE` (monthly) or `NIFTY25O1624700CE` (weekly), `RELIANCE25OCTFUT`, `GOLD25DECFUT`.",
+  "",
+  "## Account",
+  "",
+  "```python",
+  "z.profile()               # {user_id, user_name, email, exchanges, products, …}",
+  "z.funds()                 # {equity: {net, available: {live_balance, cash, collateral, …}, utilised: {…}}, commodity: {…}}",
+  "z.positions(day=False)    # net positions: [{tradingsymbol, exchange, instrument_token, product (CNC|MIS|NRML),",
+  "                          #   quantity (negative = short), average_price, last_price, pnl, m2m, unrealised, realised,",
+  "                          #   buy_quantity, sell_quantity, …}]  quantity 0 = closed today, still listed",
+  "z.position_for(\"NIFTY25OCT24700CE\")       # one net row or None",
+  "z.holdings()              # [{tradingsymbol, exchange, isin, quantity, average_price, last_price, pnl, day_change, …}]",
+  "z.orders()                # today's order book: [{order_id, status (COMPLETE|OPEN|REJECTED|CANCELLED), tradingsymbol,",
+  "                          #   transaction_type, quantity, filled_quantity, average_price, …}]",
+  "z.order_history(order_id) # status transitions, oldest first",
+  "z.trades()                # today's fills: [{trade_id, order_id, tradingsymbol, quantity, average_price, fill_timestamp}]",
+  "z.mf_holdings()  z.mf_orders()  z.mf_sips()  z.gtt_triggers()",
+  "z.kite_get(\"/user/margins/equity\")        # escape hatch for any other Kite read endpoint",
+  "```",
+  "",
+  "Kite returns its own field names (snake_case); pass them through rather than",
+  "renaming. P&L fields are rupees.",
+  "",
+  "## Market data",
+  "",
+  "```python",
+  "z.ltp([\"NSE:INFY\", \"TCS\", \"NIFTY\", 256265])   # -> {\"NSE:INFY\": 1520.5, \"NSE:TCS\": 3500.0, …}; keys Kite doesn't know are omitted",
+  "z.ltp_of(\"GOLD\")                              # one float; raises InstrumentNotFound",
+  "z.ohlc([...])                                 # {key: {instrument_token, last_price, ohlc: {open, high, low, close}}}",
+  "z.quote([...])                                # {key: {last_price, volume, average_price, oi, oi_day_high, oi_day_low,",
+  "                                              #   net_change, lower_circuit_limit, upper_circuit_limit, buy_quantity,",
+  "                                              #   sell_quantity, ohlc, depth: {buy: [{price, quantity, orders}×5], sell: […]}}}",
+  "",
+  "z.intraday_candles(instrument, interval=15, days_back=5, from_date=None, to_date=None, oi=None)",
+  "# interval: 1, 3, 5, 10, 15, 30, 60 (minutes). Rows oldest→newest:",
+  "# {\"time\": \"2026-10-15T09:15:00+05:30\" (bar OPEN, IST), \"open\", \"high\", \"low\", \"close\", \"volume\", \"oi\"?}",
+  "# oi is included for derivatives by default. Long windows are fetched in chunks (one Kite call each,",
+  "# Kite caps 60 days per call at 1-min up to 400 days at 60-min) — keep days_back modest.",
+  "z.daily_candles(instrument, days_back=365, …)          # day bars, up to 2000 days per call",
+  "z.continuous_futures(\"GOLD\", days_back=365)            # rolling front-month FUTURE, daily bars only, ~1 year back",
+  "z.option_candles(contract, interval=15, days_back=5)   # premium candles with oi for one live option/future contract",
+  "```",
+  "",
+  "The last intraday bar may still be forming during market hours: for indicators use",
+  "`z.closes(rows[:-1])`. Expired option contracts are not available on Kite; for",
+  "history across expiries use `continuous_futures`.",
+  "",
+  "## Options",
+  "",
+  "Kite has **no option-chain, expiry or greeks API**. `z.option_chain` builds the",
+  "chain from the daily instrument dump, fetches the strikes around the money in",
+  "**one** batched quote call, and computes Black-76 IV and greeks on the forward.",
+  "Say \"indicative\" when you quote greeks.",
+  "",
+  "```python",
+  "z.expiry_list(",
+  "    \"NIFTY\"",
+  ")  # [\"2026-10-20\", \"2026-10-27\", …] nearest first; works for GOLD, USDINR, RELIANCE…",
+  "z.nearest_expiry(\"BANKNIFTY\")",
+  "z.option_chain(underlying, expiry=None, strikes_around=10, exchange=None)",
+  "# -> {underlying, exchange (NFO|BFO|MCX|CDS), expiry, spot, spot_source (\"spot\" or \"future:GOLD25DECFUT\"),",
+  "#     lot_size, rate, pcr (PE OI / CE OI over the window), max_pain,",
+  "#     strikes: [{strike, ce: {...} | None, pe: {...} | None}]}",
+  "#    each side: {tradingsymbol, instrument_token, key, last_price, oi, volume, bid, ask, change,",
+  "#                iv (decimal, 0.15 = 15%), delta, gamma, theta (per day), vega (per vol point), intrinsic, time_value}",
+  "#    ONE quote call per chain; keep strikes_around ≤ 20 and at most 2 chains per question.",
+  "```",
+  "",
+  "Commodity and currency chains use the front future as the spot (`spot_source`",
+  "says so). Kite reports `oi` (and `volume`) in UNITS of the underlying, not contracts;",
+  "NSE's option chain shows contracts. Divide by `lot_size` for NSE-style contracts",
+  "(Nifty lot = 65) and always name the unit when you quote OI.",
+  "",
+  "## Open interest",
+  "",
+  "Kite's `oi` and `volume` are **units of the underlying**; NSE's option chain shows",
+  "**contracts**. Divide by `lot_size` for contracts and name the unit every time.",
+  "",
+  "**Change in OI.** Kite has no previous-day OI field, so compute the change from",
+  "candles that carry `oi` and say which baseline you used. \"Since yesterday's close\"",
+  "= the previous session's DAILY bar from `z.daily_candles(..., days_back=5)` (its",
+  "`oi` is the end-of-day figure NSE's chain uses as the base) — not the last intraday",
+  "bar, which is a 15:15/15:25 snapshot; \"since the open\" = today's first intraday bar.",
+  "Kite's OI is an intraday snapshot that can differ from NSE's end-of-day figures by",
+  "a few percent, so for a past day say \"Kite's data; NSE's final figure may differ\".",
+  "",
+  "**Futures build-up** for a day = price change and OI change over that day's CLOSED",
+  "daily bar versus the previous one. Give both numbers with the label:",
+  "",
+  "| Price | OI | Label |",
+  "|---|---|---|",
+  "| up | up | long build-up |",
+  "| down | up | short build-up |",
+  "| up | down | short covering |",
+  "| down | down | long unwinding |",
+  "",
+  "```python",
+  "# \"Was Friday long build-up in NIFTY futures?\"",
+  "import zapkite as z",
+  "",
+  "f = z.futures_list(\"NIFTY\")[0]                    # front future",
+  "d = z.daily_candles(f\"{f['exchange']}:{f['tradingsymbol']}\", days_back=15)  # oi included",
+  "day = \"2026-12-04\"",
+  "i = next(i for i, r in enumerate(d) if r[\"time\"][:10] == day)",
+  "prev, cur = d[i - 1], d[i]",
+  "dp, doi = cur[\"close\"] - prev[\"close\"], cur[\"oi\"] - prev[\"oi\"]",
+  "label = {(True, True): \"long build-up\", (False, True): \"short build-up\",",
+  "         (True, False): \"short covering\", (False, False): \"long unwinding\"}[(dp > 0, doi > 0)]",
+  "print(f\"{f['tradingsymbol']} {day}: close {dp:+,.1f}, OI {doi:+,} units \"",
+  "      f\"({doi / f['lot_size']:+,.0f} contracts, {doi / prev['oi'] * 100:+.1f}%) -> {label} (Kite data; NSE final may differ)\")",
+  "```",
+  "",
+  "**Reading OI.** Open interest cannot tell writers from buyers. Describe the",
+  "positioning (\"the largest call OI sits at 26,000\", \"put OI rose most at 25,700\")",
+  "and present support/resistance, \"writers added/covered\", max pain and PCR as the",
+  "usual market reading, not something the data confirms: \"the usual reading is",
+  "resistance; the data does not show who wrote it\". Never phrase these as price",
+  "targets or predictions, and say when PCR or max pain covers only the fetched",
+  "strike window rather than the whole chain.",
+  "",
+  "## Indicators, dates, helpers",
+  "",
+  "All indicator functions take a list of floats (use `z.closes(rows)`) and return a",
+  "list aligned to the input with `None` while warming up. Feed CLOSED bars.",
+  "",
+  "```python",
+  "z.closes(rows, field=\"close\")",
+  "z.sma(values, period)        z.ema(values, period)       z.rsi(values, period=14)",
+  "z.macd(values, 12, 26, 9)    # {\"macd\": [...], \"signal\": [...], \"histogram\": [...]}",
+  "z.bollinger(values, 20, 2.0) # {\"upper\", \"middle\", \"lower\"}",
+  "z.atr(rows, 14)              z.vwap(rows)                z.pct_change(values)",
+  "z.now()  z.today()  z.days_ago(n)  z.ymd(d)  z.to_ist(ts)  z.IST",
+  "z.pp(value, limit=4000)      z.help_api()                z.is_nan(x)",
+  "```",
+  "",
+  "## Watchers",
+  "",
+  "`create_watcher(symbol, label, script, channel=\"kite\", check_every_minutes=1, expires_in_days=30, market=\"auto\")`",
+  "arms an e-mail alert. The script runs in this same sandbox on the schedule during",
+  "that market's hours (auto-detected: MCX for commodities, CDS for currency, else",
+  "NSE), so keep it to one or two calls and resolve keys now, hard-coding them. Its",
+  "**last printed line must be** exactly",
+  "`{\"met\": true|false, \"value\": <number>, \"detail\": \"<short note>\"}`. It is dry-run",
+  "once at creation and rejected if the output breaks that contract. The first check",
+  "is a baseline and never alerts; one e-mail per not-met→met transition, at most",
+  "every 15 minutes. When the Zerodha session ends, watchers pause and resume by",
+  "themselves after the next login. The tool returns `{\"created\": true, \"watcher\":",
+  "{...}}` with the watcher's `id`, dry-run result and `pageUrl`, or `{\"created\":",
+  "false, \"error\": \"...\"}` when the dry run or an argument was rejected (fix and",
+  "retry). You cannot pause, resume or cancel: always show the user the returned",
+  "`pageUrl`.",
+  "",
+  "```python",
+  "# \"e-mail me when NIFTY 15m RSI drops under 30\"",
+  "import json, zapkite as z",
+  "",
+  "rows = z.intraday_candles(\"NSE:NIFTY 50\", 15, days_back=3)",
+  "r = z.rsi(z.closes(rows[:-1]))[-1]",
+  "print(",
+  "    json.dumps(",
+  "        {",
+  "            \"met\": r is not None and r < 30,",
+  "            \"value\": round(r, 1) if r else None,",
+  "            \"detail\": \"NIFTY 15m RSI14\",",
+  "        }",
+  "    )",
+  ")",
+  "```",
+  "",
+  "## Worked examples",
+  "",
+  "Each is one call: a question in, an answer out.",
+  "",
+  "**\"How is my portfolio doing?\"**",
+  "",
+  "```python",
+  "import zapkite as z",
+  "",
+  "pos = [p for p in z.positions() if p[\"quantity\"]]",
+  "hold = z.holdings()",
+  "pnl = sum(p[\"pnl\"] for p in pos)",
+  "hp = sum(h[\"pnl\"] for h in hold)",
+  "f = z.funds()[\"equity\"]",
+  "print(",
+  "    f\"{len(pos)} open positions, P&L ₹{pnl:,.0f} | {len(hold)} holdings, P&L ₹{hp:,.0f} | cash ₹{f['available']['live_balance']:,.0f}\"",
+  ")",
+  "for p in sorted(pos, key=lambda p: p[\"pnl\"]):",
+  "    print(",
+  "        f\"  {p['tradingsymbol']:<24} {p['quantity']:>6} @ {p['average_price']:,.2f} -> {p['last_price']:,.2f}  ₹{p['pnl']:+,.0f}\"",
+  "    )",
+  "```",
+  "",
+  "**\"Is TCS bullish?\"**",
+  "",
+  "```python",
+  "import zapkite as z",
+  "",
+  "d = z.daily_candles(\"TCS\", days_back=320)",
+  "c = z.closes(d)",
+  "e50, e200, r = z.ema(c, 50)[-1], z.ema(c, 200)[-1], z.rsi(c)[-1]",
+  "m = z.macd(c)[\"histogram\"][-1]",
+  "hi = max(x[\"high\"] for x in d[-30:])",
+  "lo = min(x[\"low\"] for x in d[-30:])",
+  "trend = \"above\" if c[-1] > e50 > e200 else \"below\" if c[-1] < e50 < e200 else \"mixed vs\"",
+  "print(",
+  "    f\"TCS {c[-1]:,.1f}: {trend} EMA50 {e50:,.0f}/EMA200 {e200:,.0f}, RSI14 {r:.0f}, MACD hist {m:+.1f}, \"",
+  "    f\"30d range {lo:,.0f}–{hi:,.0f} ({(c[-1] - lo) / (hi - lo) * 100:.0f}% of range)\"",
+  ")",
+  "```",
+  "",
+  "**\"What are option writers positioned for this expiry?\"**",
+  "",
+  "```python",
+  "import zapkite as z",
+  "",
+  "ch = z.option_chain(\"NIFTY\", strikes_around=12)",
+  "rows = ch[\"strikes\"]",
+  "oi = lambda side: lambda r: -((r[side] or {}).get(\"oi\") or 0)",
+  "print(",
+  "    f\"NIFTY {ch['spot']:,.0f} exp {ch['expiry']} | PCR {ch['pcr']} | max pain {ch['max_pain']:,.0f}\"",
+  ")",
+  "print(",
+  "    \"call OI walls:\",",
+  "    [r[\"strike\"] for r in sorted(rows, key=oi(\"ce\"))[:3]],",
+  "    \"| put OI walls:\",",
+  "    [r[\"strike\"] for r in sorted(rows, key=oi(\"pe\"))[:3]],",
+  ")",
+  "atm = min(rows, key=lambda r: abs(r[\"strike\"] - ch[\"spot\"]))",
+  "print(",
+  "    f\"ATM {atm['strike']:.0f}: CE {atm['ce']['last_price']} IV {atm['ce']['iv']:.1%} | PE {atm['pe']['last_price']} IV {atm['pe']['iv']:.1%}\"",
+  ")",
+  "```",
+  "",
+  "**\"How has gold moved this month?\"**",
+  "",
+  "```python",
+  "import zapkite as z",
+  "",
+  "d = z.continuous_futures(\"GOLD\", days_back=45)",
+  "c = z.closes(d)",
+  "print(",
+  "    f\"GOLD front future {c[-1]:,.0f}: {(c[-1] / c[-22] - 1) * 100:+.1f}% over 22 sessions, \"",
+  "    f\"range {min(c[-22:]):,.0f}–{max(c[-22:]):,.0f}, ATR14 {z.atr(d, 14)[-1]:,.0f}\"",
+  ")",
+  "```",
+  "",
+  "**\"Which of my positions moved most today?\"**",
+  "",
+  "```python",
+  "import zapkite as z",
+  "",
+  "pos = [p for p in z.positions() if p[\"quantity\"]]",
+  "keys = [f\"{p['exchange']}:{p['tradingsymbol']}\" for p in pos]",
+  "q = z.ohlc(keys)",
+  "rows = []",
+  "for p, k in zip(pos, keys):",
+  "    o = (q.get(k) or {}).get(\"ohlc\", {}).get(\"open\")",
+  "    chg = (p[\"last_price\"] / o - 1) * 100 if o else None",
+  "    rows.append((p[\"tradingsymbol\"], p[\"last_price\"], chg))",
+  "for sym, px, chg in sorted(rows, key=lambda r: -abs(r[2] or 0)):",
+  "    print(f\"{sym:<24} {px:>10,.2f}  {'' if chg is None else f'{chg:+.2f}% today'}\")",
+  "```",
+  "",
+  "## Reporting back to the user",
+  "",
+  "State prices and statistics exactly as returned; never fill a gap with an invented",
+  "number. Say which instrument a price is from (the NSE share, the front future, a",
+  "specific option contract) and whether the market is open — from `z.market_status()`",
+  "or the last bar's `time` in the script, never from the clock in your head — with",
+  "the data time (\"as of 14:05 IST, market open\" / \"Friday's close, 4 Dec\"). Use the returned exchange calendar for holidays. If the calendar is unavailable",
+  "or bars are stale, explain the uncertainty instead of guessing whether the market is open. Greeks and IV are",
+  "computed, not Kite's: say \"indicative\". If the session has expired, say so and",
+  "send the user to the web app; do not ask for credentials in chat. Timestamps are",
+  "IST.",
+  "",
+  "## Function reference (zapkite; exact signatures, z.<name>)",
+  "",
+  "- profile() -> dict",
+  "    Zerodha profile of the connected user (user_id, user_name, email, exchanges, products).",
+  "- positions(day: bool = False) -> list[dict]",
+  "    Open positions: net positions by default, today's intraday legs with day=True.",
+  "- holdings() -> list[dict]",
+  "    Demat holdings with quantity, average_price, last_price, pnl, day_change, isin, product.",
+  "- funds() -> dict",
+  "    Margins: {equity: {net, available: {live_balance, cash, collateral}, utilised}, commodity}",
+  "- orders() -> list[dict]",
+  "    Today's order book (status COMPLETE/OPEN/REJECTED/CANCELLED, filled_quantity, avg price).",
+  "- trades() -> list[dict]",
+  "    Today's executed trades (tradingsymbol, quantity, average_price, fill_timestamp).",
+  "- order_history(order_id: str) -> list[dict]",
+  "    Status transitions of one order, oldest first.",
+  "- position_for(tradingsymbol: str, exchange: str? = None) -> dict?",
+  "    The net position row for one tradingsymbol (optionally on one exchange), or None.",
+  "- mf_holdings() -> list[dict]",
+  "    Mutual-fund holdings (fund, folio, quantity, average_price, last_price, pnl).",
+  "- mf_orders() -> list[dict]",
+  "    Mutual-fund orders placed through Kite.",
+  "- mf_sips() -> list[dict]",
+  "    Active mutual-fund SIPs.",
+  "- gtt_triggers() -> list[dict]",
+  "    Good-till-triggered orders the user has set up in Kite (read-only view).",
+  "- ltp(instruments_: Iterable[str | int]) -> dict[str, float]",
+  "    Last traded price for many instruments → {\"NSE:INFY\": 1520.5, …}. ≤1000 per Kite call.",
+  "- ltp_of(instrument: str | int) -> float",
+  "    Last traded price of one instrument (raises InstrumentNotFound if Kite returns nothing).",
+  "- ohlc(instruments_: Iterable[str | int]) -> dict[str, dict]",
+  "    Day OHLC + last_price per instrument → {key: {instrument_token, last_price, ohlc}}.",
+  "- quote(instruments_: Iterable[str | int]) -> dict[str, dict]",
+  "    Full quotes: last_price, volume, average_price, oi, oi_day_high/low, net_change, circuits,",
+  "- intraday_candles(instrument: str | int, interval: str | int = 15, days_back: int = 5, from_date: str? = None, to_date: str? = None, oi: bool? = None) -> list[dict]",
+  "    Intraday candles [{time (IST ISO), open, high, low, close, volume, oi?}] oldest first.",
+  "- daily_candles(instrument: str | int, days_back: int = 365, from_date: str? = None, to_date: str? = None, oi: bool? = None) -> list[dict]",
+  "    Daily candles [{time, open, high, low, close, volume, oi?}] oldest first.",
+  "- continuous_futures(underlying: str, days_back: int = 365, exchange: str? = None, from_date: str? = None, to_date: str? = None) -> list[dict]",
+  "    Daily candles of the rolling front-month future (Kite continuous=1), useful across expiries.",
+  "- expiry_list(underlying: str, exchange: str? = None) -> list[str]",
+  "    Live option expiries (YYYY-MM-DD) of an underlying (NIFTY, SENSEX, RELIANCE, GOLD, USDINR)",
+  "- nearest_expiry(underlying: str, exchange: str? = None) -> str",
+  "    The closest live option expiry of an underlying.",
+  "- futures_list(underlying: str, exchange: str? = None) -> list[dict]",
+  "    Live futures of an underlying, nearest expiry first (tradingsymbol, expiry, lot_size).",
+  "- option_chain(underlying: str, expiry: str? = None, strikes_around: int = 10, exchange: str? = None) -> dict",
+  "    Option chain around the money with quotes and computed greeks, in ONE quote call.",
+  "- option_candles(contract: str | int, interval: str | int = 15, days_back: int = 5, from_date: str? = None, to_date: str? = None) -> list[dict]",
+  "    Intraday candles (with oi) of one option or futures contract by key or instrument_token.",
+  "- resolve_symbol(symbol: str, exchange: str? = None) -> dict?",
+  "    Map a human symbol to one tradable instrument row, or None.",
+  "- search_instruments(query: str, exchange: str? = None, instrument_type: str? = None, limit: int = 20, include_expired: bool = False) -> list[dict]",
+  "    Substring search over tradingsymbol and name; live contracts first, nearest expiry first.",
+  "- find_option_contracts(underlying: str, expiry: str? = None, option_type: str? = None, strike: float? = None, exchange: str? = None, limit: int = 50) -> list[dict]",
+  "    Option contracts of an underlying filtered by expiry, CE/PE and strike (live only).",
+  "- instrument(ref: str | int) -> dict",
+  "    Instrument row for a key, token or symbol.",
+  "- list_underlyings(kind: str = all) -> list[str]",
+  "    Underlying names with live options: kind = all | index | stock | commodity | currency.",
+  "- market_status(at: str? = None) -> dict[str, Any]",
+  "    Open/closed per exchange (NSE, BSE, NFO, BFO, CDS, BCD, MCX) now or at an IST time.",
+  "- closes(candles: Sequence[dict[str, Any]], field: str = close) -> list[float]",
+  "    Pull one numeric column out of a candle list.",
+  "- sma(values: Sequence[float], period: int) -> Series",
+  "    Simple moving average.",
+  "- ema(values: Sequence[float], period: int) -> Series",
+  "    Exponential moving average, seeded with the first `period` SMA.",
+  "- rsi(values: Sequence[float], period: int = 14) -> Series",
+  "    Relative strength index (Wilder smoothing).",
+  "- macd(values: Sequence[float], fast: int = 12, slow: int = 26, signal: int = 9) -> dict[str, Series]",
+  "    MACD line, signal line and histogram, all aligned to `values`.",
+  "- bollinger(values: Sequence[float], period: int = 20, stddev: float = 2.0) -> dict[str, Series]",
+  "    Bollinger bands {upper, middle, lower} using the population standard deviation.",
+  "- atr(candles: Sequence[dict[str, Any]], period: int = 14) -> Series",
+  "    Average true range (Wilder) over candle dicts with high/low/close.",
+  "- vwap(candles: Sequence[dict[str, Any]]) -> Series",
+  "    Running VWAP over typical price; slice per session yourself for a daily reset.",
+  "- pct_change(values: Sequence[float]) -> Series",
+  "    Bar-over-bar percentage change (first element is None).",
+  "- now() -> str",
+  "    Current IST time as 'YYYY-MM-DD HH:MM:SS'.",
+  "- today() -> str",
+  "    Today's date in IST as YYYY-MM-DD.",
+  "- days_ago(n: int) -> str",
+  "    The date n days before today (IST) as YYYY-MM-DD.",
+  "- ymd(d: date | datetime) -> str",
+  "    Format a date or datetime as YYYY-MM-DD.",
+  "- to_ist(ts: str) -> datetime",
+  "    Parse a Kite timestamp ('2026-10-15T09:15:00+0530' or '+05:30') into an aware IST time.",
+  "- kite_get(path: str, params: dict[str, Any]? = None) -> Any",
+  "    Escape hatch: GET any Kite Connect read endpoint (e.g. '/user/margins/equity') → its data.",
+  "- pp(value: Any, limit: int? = 4000) -> None",
+  "    Print a value as compact JSON, truncated to `limit` characters (None = no limit).",
+  "- help_api() -> str",
+  "    One line per function: the full zapkite reference.",
+  "- is_nan(x: Any) -> bool",
+  "    True for None or NaN, handy when filtering indicator output.",
+  "",
+  "[This source is not usable yet: Zerodha is not connected to this /markets account yet. Open https://web.example and log in to Zerodha, then try again.]",
+  ""
+ ],
+ "guide nse": [
+  "# Data source `nse`: NSE market data (15 minutes delayed)",
+  "",
+  "Scripts for this source run with run_python(code, channel=\"nse\") and start with `import slashnse as n`. No other data library is importable in that run. Where this guide says what \"this server\" has or lacks, it means this data source; list_data_channels shows the user's other sources.",
+  "",
+  "# /markets NSE data via Python",
+  "",
+  "You have one data tool: **`run_python(code)`**. It runs your Python on /markets'",
+  "server against `slashnse`, a read-only library over /markets' own NSE data, and",
+  "returns whatever the script printed. Data never enters your context unless you print",
+  "it, so for anything beyond one number write a script and **print the conclusion**,",
+  "not the rows. `auth_status` tells you who is signed in.",
+  "",
+  "There is **no broker account** on this server: no positions, holdings, funds, orders",
+  "or trading. If the user asks about their portfolio, say this thread uses NSE market",
+  "data only.",
+  "",
+  "## What the data is",
+  "",
+  "| Source | Gives | Timing |",
+  "| --- | --- | --- |",
+  "| Minute feed | intraday bars, latest price, today's OHLC so far | **15 minutes delayed** |",
+  "| NSE end-of-day files (bhavcopy) | official open/high/low/**close**, volume, futures **settlement price**, OI | cash ~16:30 IST, F&O ~19:20 IST |",
+  "",
+  "- NSE's **official close is not the last trade**: F&O stocks close at the closing-auction",
+  "  price, other stocks at the last-30-minute VWAP, futures at the 15:15–15:45 VWAP. Quote",
+  "  closes from `daily_candles` rows with `source == \"official\"` or `ohlc()[key][\"official_close\"]`.",
+  "- Daily rows not yet published by NSE (normally today) have `source == \"computed\"` and",
+  "  `partial == True` until the session's last bar arrives.",
+  "- `ohlc()` gives `change` / `change_pct` against NSE's **official** previous close",
+  "  (`prev_close_source == \"official\"`), as broker apps show it.",
+  "- Candles are **as traded** (not split/bonus adjusted). Continuous futures are **not",
+  "  back-adjusted**: expect a step at each roll.",
+  "- Coverage: NSE cash (all series), NSE indices (a few G-Sec / newer indices are absent),",
+  "  NFO index and stock futures. No options, depth, BSE, MCX or currency.",
+  "",
+  "## Mechanics",
+  "",
+  "- Start every script with `import slashnse as n` (plus `json`, `statistics`, `math`,",
+  "  `datetime` as needed). Standard library only; no pandas, no numpy.",
+  "- A failing script returns its traceback as an error result. Read it and send a",
+  "  corrected script.",
+  "- Each script has a budget of about **40 data requests** (`CallBudgetExceeded`). Pass many",
+  "  instruments to ONE `n.ltp([...])` / `n.ohlc([...])` (200 per request) instead of looping;",
+  "  long candle windows are split into requests automatically (30 days per request at 1-min,",
+  "  100 days otherwise, 2000 days for daily).",
+  "- Files persist in the working directory between calls. Scripts are killed after 60 s by",
+  "  default (`timeout_seconds` up to 180).",
+  "- `print(n.help_api())` lists every function with its first doc line.",
+  "- After any call, `n.meta()` → `{delayed, delay_seconds, data_as_of, missing?}`. Use",
+  "  `data_as_of` (newest stored minute, IST) when the user cares about freshness.",
+  "",
+  "## Errors that mean something",
+  "",
+  "| Exception | Meaning | What to do |",
+  "| --- | --- | --- |",
+  "| `InstrumentNotFound` | No instrument matched the ref. | `n.search_instruments(q)`, then retry with its `key`. |",
+  "| `InvalidArgument` | Bad parameter or window too large. | Fix the call (the message says what). |",
+  "| `Unavailable` | Data service unreachable or a query timed out. | Wait and retry once; then tell the user. |",
+  "| `CallBudgetExceeded` | Too many requests in one script. | Batch, widen intervals, or split scripts. |",
+  "",
+  "## Instruments",
+  "",
+  "Refs accepted everywhere: a key `\"NSE:RELIANCE\"`, `\"NSE_IDX:NIFTY 50\"`,",
+  "`\"NFO:FUTIDX_NIFTY_29DEC2026_XX_0\"`; a plain symbol `\"RELIANCE\"`; an index alias `\"NIFTY\"`,",
+  "`\"BANKNIFTY\"`, `\"FINNIFTY\"`, `\"MIDCPNIFTY\"`, `\"NIFTYNXT50\"`; a futures trade symbol",
+  "`\"NIFTY29DEC26FUT\"`; an ISIN. Results are keyed by the canonical `key`.",
+  "",
+  "```python",
+  "# {key, exchange, symbol, trade_symbol, instrument_type, underlying,",
+  "#  series, isin, expiry, lot_size, token, description, is_active}",
+  "n.instrument(\"NIFTY\")",
+  "n.search_instruments(\"tata\", exchange=\"NSE\", instrument_type=\"EQ\", limit=10)",
+  "n.futures_list(\"BANKNIFTY\")[0]  # front-month future (nearest live expiry)",
+  "```",
+  "",
+  "## Prices and candles",
+  "",
+  "```python",
+  "n.ltp([\"NSE:TCS\", \"NIFTY\", \"BANKNIFTY\"])      # {key: price}  (15 min delayed)",
+  "n.ltp_of(\"RELIANCE\")                          # one float",
+  "n.latest([\"NSE:TCS\"])                         # {key: {price, time}}",
+  "n.ohlc([\"NSE:TCS\", \"NIFTY\"])                  # {key: {date, open, high, low, close, volume, oi, last_time,",
+  "                                              #   official_close, prev_close, prev_close_source, change, change_pct}}",
+  "n.intraday_candles(\"NSE:TCS\", 15, days_back=5)          # [{time, open, high, low, close, volume, oi}]",
+  "n.intraday_candles(\"NIFTY\", 5, from_date=\"2026-12-01\", to_date=\"2026-12-05\", session=\"all\")",
+  "n.daily_candles(\"NSE:TCS\", days_back=365)               # [{date, open, high, low, close, volume, oi,",
+  "                                                        #   settlement_price, source, partial}]",
+  "n.continuous_futures(\"NIFTY\", days_back=500)            # daily + {contract, expiry}",
+  "n.market_status()   n.holidays(2027)",
+  "```",
+  "",
+  "Intervals: 1, 3, 5, 10, 15, 30, 60 minutes, aligned to 09:15 IST; `time` is the bar's",
+  "OPEN (IST). `session=\"regular\"` (default) matches charting apps; `\"all\"` adds the closing",
+  "auction and post-close bars.",
+  "",
+  "## Indicators, dates, helpers",
+  "",
+  "Same functions as the Kite library. Indicators take a list of floats (`n.closes(rows)`)",
+  "and return a list aligned to the input, `None` while warming up. Feed CLOSED bars (drop",
+  "a `partial` daily row or the still-forming last intraday bar when it matters).",
+  "",
+  "```python",
+  "n.closes(rows, field=\"close\")",
+  "n.sma(values, period)        n.ema(values, period)       n.rsi(values, period=14)",
+  "n.macd(values, 12, 26, 9)    # {\"macd\", \"signal\", \"histogram\"}",
+  "n.bollinger(values, 20, 2.0) # {\"upper\", \"middle\", \"lower\"}",
+  "n.atr(rows, 14)              n.vwap(rows)                n.pct_change(values)",
+  "n.now()  n.today()  n.days_ago(n)  n.ymd(d)  n.to_ist(ts)  n.IST",
+  "n.pp(value, limit=4000)      n.help_api()                n.meta()      n.is_nan(x)",
+  "```",
+  "",
+  "## Worked example",
+  "",
+  "\"Is NIFTY above its 50-day average, and how did it close yesterday?\"",
+  "",
+  "```python",
+  "import json, slashnse as n",
+  "",
+  "rows = [r for r in n.daily_candles(\"NIFTY\", days_back=120) if not r[\"partial\"]]",
+  "closes = n.closes(rows)",
+  "sma50 = n.sma(closes, 50)[-1]",
+  "last = rows[-1]",
+  "print(",
+  "    json.dumps(",
+  "        {",
+  "            \"date\": last[\"date\"],",
+  "            \"close\": last[\"close\"],",
+  "            \"source\": last[\"source\"],",
+  "            \"sma50\": round(sma50, 2),",
+  "            \"above\": last[\"close\"] > sma50,",
+  "            \"data_as_of\": n.meta()[\"data_as_of\"],",
+  "        }",
+  "    )",
+  ")",
+  "```",
+  "",
+  "## Reporting back to the user",
+  "",
+  "State numbers exactly as returned; never fill a gap with an invented value. Say the data",
+  "is **15 minutes delayed**, name the instrument (the NSE share, the index, which futures",
+  "contract), and say whether a close is NSE's official close or computed from the feed. Times",
+  "are IST.",
+  "",
+  "## Function reference (slashnse; exact signatures, n.<name>)",
+  "",
+  "- instrument(ref: str) -> dict",
+  "    Instrument for a key, symbol, trade symbol, ISIN or index alias (raises InstrumentNotFound).",
+  "- resolve_symbol(ref: str) -> dict",
+  "    Same as instrument(): the instrument a plain symbol or alias resolves to.",
+  "- search_instruments(query: str, exchange: str? = None, instrument_type: str? = None, limit: int = 20, include_inactive: bool = False) -> list[dict]",
+  "    Instruments matching a name or symbol fragment: exact match first, then prefix matches.",
+  "- futures_list(underlying: str, include_expired: bool = False) -> list[dict]",
+  "    Futures of an underlying (NIFTY, BANKNIFTY, RELIANCE, …), nearest expiry first.",
+  "- ltp(instruments: str | list[str]) -> dict[str, float]",
+  "    Latest price per instrument → {\"NSE:RELIANCE\": 1520.5, …}, 15 minutes delayed.",
+  "- ltp_of(instrument: str) -> float",
+  "    Latest price of one instrument (raises InstrumentNotFound if there is none).",
+  "- latest(instruments: str | list[str]) -> dict[str, dict]",
+  "    Latest price with its bar time per instrument → {key: {price, time}} (time = IST bar open).",
+  "- ohlc(instruments: str | list[str]) -> dict[str, dict]",
+  "    Today's session so far per instrument → {key: {date, open, high, low, close, volume, oi,",
+  "- intraday_candles(instrument: str, interval: str | int = 15, days_back: int = 5, from_date: str? = None, to_date: str? = None, session: str = regular) -> list[dict]",
+  "    Intraday candles [{time (IST ISO, bar OPEN), open, high, low, close, volume, oi}] oldest first.",
+  "- daily_candles(instrument: str, days_back: int = 365, from_date: str? = None, to_date: str? = None) -> list[dict]",
+  "    Daily candles [{date, open, high, low, close, volume, oi, settlement_price, source, partial}] oldest first.",
+  "- continuous_futures(underlying: str, days_back: int = 365, from_date: str? = None, to_date: str? = None) -> list[dict]",
+  "    Daily candles of the rolling front-month future [{date, …, settlement_price, source, contract, expiry, partial}].",
+  "- market_status() -> dict",
+  "    Trading-day status: {now, trading_day, phase (pre_open|open|closed), holiday, feeds[{feed,",
+  "- holidays(year: int? = None) -> list[dict]",
+  "    NSE trading holidays of a year (default: this year) → [{date, description, exchanges}].",
+  "- closes(candles: Sequence[dict[str, Any]], field: str = close) -> list[float]",
+  "    Pull one numeric column out of a candle list.",
+  "- sma(values: Sequence[float], period: int) -> Series",
+  "    Simple moving average.",
+  "- ema(values: Sequence[float], period: int) -> Series",
+  "    Exponential moving average, seeded with the first `period` SMA.",
+  "- rsi(values: Sequence[float], period: int = 14) -> Series",
+  "    Relative strength index (Wilder smoothing).",
+  "- macd(values: Sequence[float], fast: int = 12, slow: int = 26, signal: int = 9) -> dict[str, Series]",
+  "    MACD line, signal line and histogram, all aligned to `values`.",
+  "- bollinger(values: Sequence[float], period: int = 20, stddev: float = 2.0) -> dict[str, Series]",
+  "    Bollinger bands {upper, middle, lower} using the population standard deviation.",
+  "- atr(candles: Sequence[dict[str, Any]], period: int = 14) -> Series",
+  "    Average true range (Wilder) over candle dicts with high/low/close.",
+  "- vwap(candles: Sequence[dict[str, Any]]) -> Series",
+  "    Running VWAP over typical price; slice per session yourself for a daily reset.",
+  "- pct_change(values: Sequence[float]) -> Series",
+  "    Bar-over-bar percentage change (first element is None).",
+  "- now() -> str",
+  "    Current IST time as 'YYYY-MM-DD HH:MM:SS'.",
+  "- today() -> str",
+  "    Today's IST date as 'YYYY-MM-DD'.",
+  "- days_ago(n: int) -> str",
+  "    The IST date n calendar days ago as 'YYYY-MM-DD'.",
+  "- ymd(d: date | datetime) -> str",
+  "    A date or datetime as 'YYYY-MM-DD'.",
+  "- to_ist(ts: str) -> datetime",
+  "    Parse an ISO timestamp (as returned in candle rows) into an IST datetime.",
+  "- meta() -> dict",
+  "    Metadata of the last call: {delayed, delay_seconds, data_as_of (newest stored minute, IST), missing?}.",
+  "- api_get(path: str, **params: Any) -> dict",
+  "    Escape hatch: GET one data endpoint (e.g. \"market/status\") → its full response envelope.",
+  "- pp(value: Any, limit: int? = 4000) -> None",
+  "    Print a value as compact JSON, truncated to `limit` characters (None = no limit).",
+  "- help_api() -> str",
+  "    One line per function: the full slashnse reference.",
+  "- is_nan(x: Any) -> bool",
+  "    True for None or NaN, handy when filtering indicator output.",
+  ""
+ ]
+}

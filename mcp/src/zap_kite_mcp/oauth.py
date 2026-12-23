@@ -20,6 +20,7 @@ from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationCode,
     AuthorizationParams,
+    AuthorizeError,
     IdentityAssertionParams,
     OAuthAuthorizationServerProvider,
     RefreshToken,
@@ -130,6 +131,10 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
     public clients (`none`) and are cached in memory for an hour. Every client may request any
     of our scopes, whatever it registered with, so clients registered before a scope existed
     keep working.
+
+    A `dedicated` provider signs users in for one second address (`settings.public_url`). Both
+    addresses share the tables, so everything minted here is bound to this address: a sign-in,
+    code or token of one address is refused by the other.
     """
 
     def __init__(
@@ -138,14 +143,23 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         db: Database,
         http: httpx.AsyncClient | None = None,
         resolver: Resolver | None = None,
+        *,
+        dedicated: bool = False,
     ) -> None:
         self._settings = settings
+        self._dedicated = dedicated
+        self.scopes: tuple[str, ...] = (SCOPE,) if dedicated else ALL_SCOPES
         self._db = db
         # An injected client (tests) is used as given; ours connects to the vetted address.
         self._pin = http is None
         self._http = http or httpx.AsyncClient(timeout=CIMD_TIMEOUT_S, follow_redirects=False)
         self._resolve = resolver or resolve_host
         self._cimd: dict[str, tuple[float, OAuthClientInformationFull]] = {}
+
+    def for_address(self, settings: Settings) -> OAuthProvider:
+        """A provider dedicated to the second address `settings.public_url`."""
+        http = None if self._pin else self._http
+        return OAuthProvider(settings, self._db, http, self._resolve, dedicated=True)
 
     def trusted_client(self) -> OAuthClientInformationFull | None:
         """The first-party app allowed to mint user tokens with jwt-bearer (config, not DCR)."""
@@ -170,7 +184,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         row = self._db.one("SELECT data FROM oauth_clients WHERE client_id = %s", (client_id,))
         if row:
             client = OAuthClientInformationFull.model_validate(row["data"])
-            client.scope = " ".join(ALL_SCOPES)
+            client.scope = " ".join(self.scopes)
             return client
         if is_cimd_client_id(client_id):
             return await self._client_from_cimd(client_id)
@@ -187,7 +201,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             doc = json.loads(raw)
         except ValueError:
             return None
-        client = _client_from_document(client_id, doc)
+        client = _client_from_document(client_id, doc, self.scopes)
         if client is None:
             log.warning("CIMD document for %s is not usable", client_id)
             return None
@@ -243,6 +257,9 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
     async def authorize(
         self, client: OAuthClientInformationFull, params: AuthorizationParams
     ) -> str:
+        resource = params.resource or self._settings.mcp_url
+        if not self._may_request(resource):
+            raise AuthorizeError("invalid_target", "This server does not serve that resource.")
         txn = secrets.token_urlsafe(24)
         scopes = list(params.scopes or [])
         if SCOPE not in scopes:
@@ -254,7 +271,8 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             "code_challenge": params.code_challenge,
             "redirect_uri": str(params.redirect_uri),
             "redirect_uri_provided_explicitly": params.redirect_uri_provided_explicitly,
-            "resource": params.resource,
+            "resource": resource,
+            "address": self._settings.public_url,
         }
         self._db.execute(
             "INSERT INTO oauth_txns (txn_id, params, expires_at) VALUES (%s, %s, %s)",
@@ -272,7 +290,9 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         if row is None:
             return None
         code = AuthorizationCode.model_validate(row["data"])
-        return code if code.client_id == client.client_id else None
+        if code.client_id != client.client_id or not self._may_request(code.resource):
+            return None
+        return code
 
     async def exchange_authorization_code(
         self, client: OAuthClientInformationFull, authorization_code: AuthorizationCode
@@ -294,6 +314,8 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             (token_hash(refresh_token),),
         )
         if row is None or row["data"].get("client_id") != client.client_id:
+            return None
+        if not self._may_request(row["data"].get("resource")):
             return None
         return RefreshToken(
             token=refresh_token,
@@ -321,12 +343,22 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         """RFC 8707 audiences this deployment serves: the main MCP and, when enabled, the /nse MCP.
         Both MCPs share one provider (same accounts, same scope), so a token minted for either is
         accepted by both; tokens for any other resource are refused. Before 2026-12-09 only the
-        main URL was accepted, which made every /nse connector loop on 401 after a successful login."""
+        main URL was accepted, which made every /nse connector loop on 401 after a successful login.
+        A dedicated address serves only itself."""
         s = self._settings
         out = [s.mcp_url]
-        if s.nse_enabled:
+        if s.nse_enabled and not self._dedicated:
             out.append(s.nse_mcp_url)
         return out
+
+    def _may_request(self, resource: str | None) -> bool:
+        """May a sign-in on this address lead to a token for `resource`? A dedicated address only
+        signs in for itself. The main one refuses just the dedicated address; a token for any
+        other foreign resource is issued as before and then refused by load_access_token."""
+        if self._dedicated:
+            return any(same_resource(resource, r) for r in self._accepted_resources())
+        muse = self._settings.muse_url
+        return not (muse and same_resource(resource, muse))
 
     async def load_access_token(self, token: str) -> AccessToken | None:
         row = self._db.one(
@@ -337,7 +369,11 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         if row is None:
             return None
         resource = row["data"].get("resource")
-        if resource and not any(same_resource(resource, r) for r in self._accepted_resources()):
+        # Tokens from before audiences were stored carry none; only the main address takes them.
+        unbound_ok = not resource and not self._dedicated
+        if not unbound_ok and not any(
+            same_resource(resource, r) for r in self._accepted_resources()
+        ):
             log.warning("access token issued for another resource: %s", resource)
             return None
         return AccessToken(
@@ -482,6 +518,11 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         )
         if row is None:
             return None
+        # A sign-in continues on the address it started on. Rows without an address were written
+        # by the version before this one, which served the main address only.
+        address = row["params"].get("address")
+        if address != self._settings.public_url and (address or self._dedicated):
+            return None
         return {**row["params"], "email": row["email"]}
 
     def txn_set_email(self, txn_id: str, email: str) -> None:
@@ -545,7 +586,9 @@ class _DocumentClient(OAuthClientInformationFull):
         return super().validate_redirect_uri(redirect_uri)
 
 
-def _client_from_document(client_id: str, doc: Any) -> OAuthClientInformationFull | None:
+def _client_from_document(
+    client_id: str, doc: Any, scopes: tuple[str, ...]
+) -> OAuthClientInformationFull | None:
     if not isinstance(doc, dict) or doc.get("client_id") != client_id:
         return None
     uris = doc.get("redirect_uris")
@@ -569,7 +612,7 @@ def _client_from_document(client_id: str, doc: Any) -> OAuthClientInformationFul
             token_endpoint_auth_method="none",
             grant_types=[g for g in grants if g in ("authorization_code", "refresh_token")],
             response_types=["code"],
-            scope=" ".join(ALL_SCOPES),
+            scope=" ".join(scopes),
             client_name=doc.get("client_name") or None,
             client_uri=doc.get("client_uri") or None,
             logo_uri=doc.get("logo_uri") or None,

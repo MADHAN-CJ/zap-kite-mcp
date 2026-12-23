@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlparse
 
 DEFAULT_PORT = 8019
 DEFAULT_PUBLIC_URL = f"http://127.0.0.1:{DEFAULT_PORT}"
@@ -73,6 +74,10 @@ class Settings:
     # mounted; empty = disabled.
     slash_api_url: str
     slash_api_jwt_secret: str
+    # Second public address of this same process, listed in Meta's Muse, with its own sign-in
+    # and its own limit on scripts running at once. Empty = the address is off.
+    muse_url: str
+    muse_max_concurrent_runs: int
 
     @property
     def identity_assertion_enabled(self) -> bool:
@@ -81,6 +86,10 @@ class Settings:
     @property
     def nse_enabled(self) -> bool:
         return bool(self.slash_api_url and self.slash_api_jwt_secret)
+
+    @property
+    def muse_enabled(self) -> bool:
+        return bool(self.muse_url)
 
     @property
     def mcp_url(self) -> str:
@@ -97,6 +106,21 @@ class Settings:
     @property
     def cache_dir(self) -> Path:
         return self.state_dir / "cache"
+
+
+def _muse_url(public_url: str) -> str:
+    """The second address: a bare origin on another host than the main one, or empty."""
+    url = _env("ZAP_KITE_MCP_MUSE_URL").rstrip("/")
+    if not url:
+        return ""
+    p = urlparse(url)
+    if p.scheme not in ("https", "http") or not p.hostname or p.path or p.query or p.fragment:
+        raise ConfigError("ZAP_KITE_MCP_MUSE_URL must be an origin such as https://mcp.example.com")
+    if p.scheme == "http" and p.hostname not in ("localhost", "127.0.0.1"):
+        raise ConfigError("ZAP_KITE_MCP_MUSE_URL must use https")
+    if p.hostname == urlparse(public_url).hostname:
+        raise ConfigError("ZAP_KITE_MCP_MUSE_URL needs its own host name")
+    return url
 
 
 def load_settings() -> Settings:
@@ -124,9 +148,10 @@ def load_settings() -> Settings:
         raise ConfigError("Set both SLASH_API_URL and SLASH_API_JWT_SECRET, or neither.")
     if slash_api[1] and len(slash_api[1]) < MIN_SECRET_LEN:
         raise ConfigError(f"SLASH_API_JWT_SECRET must be at least {MIN_SECRET_LEN} characters")
+    public_url = (_env("ZAP_KITE_MCP_PUBLIC_URL") or DEFAULT_PUBLIC_URL).rstrip("/")
     return Settings(
         database_url=database_url,
-        public_url=(_env("ZAP_KITE_MCP_PUBLIC_URL") or DEFAULT_PUBLIC_URL).rstrip("/"),
+        public_url=public_url,
         app_url=(_env("ZAP_KITE_MCP_APP_URL") or "http://127.0.0.1:3019").rstrip("/"),
         host=_env("ZAP_KITE_MCP_HOST") or "127.0.0.1",
         port=_int("ZAP_KITE_MCP_PORT", DEFAULT_PORT),
@@ -158,4 +183,6 @@ def load_settings() -> Settings:
         assertion_secret=trusted[2],
         slash_api_url=slash_api[0],
         slash_api_jwt_secret=slash_api[1],
+        muse_url=_muse_url(public_url),
+        muse_max_concurrent_runs=_int("MUSE_MAX_CONCURRENT_RUNS", 2),
     )

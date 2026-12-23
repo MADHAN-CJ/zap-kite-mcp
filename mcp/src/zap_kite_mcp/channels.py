@@ -19,6 +19,7 @@ from zapkite.schema import reference as kite_reference
 
 from .broker import Broker, Creds
 from .config import Settings
+from .wording import MAIN, Wording
 
 _PACKAGED = Path(__file__).resolve().parent / "guides"
 _SOURCE = Path(__file__).resolve().parents[2]
@@ -77,18 +78,6 @@ NSE = Channel(
     reference=nse_reference,
 )
 ALL: tuple[Channel, ...] = (KITE, NSE)
-
-CHOOSING = (
-    "Which source to use: if the user named one, use it. If only one channel is listed, use "
-    "it. Use a channel with accountData without asking ONLY when the user explicitly asks "
-    "about their own account (their positions, holdings, funds, orders, trades or P&L), and "
-    "use the single channel that covers the data when only one does (for example option "
-    "chains or commodities). In every other case, ASK the user which data source they want "
-    "before running anything, and keep their answer for the rest of the conversation. Price, "
-    "chart, analysis and opinion questions, including 'should I buy', 'can I buy' or 'is it "
-    "a good time to sell', are market questions that several sources can answer: never treat "
-    "them as account questions."
-)
 
 
 class ChannelInfo(TypedDict):
@@ -152,10 +141,15 @@ class UnknownTopic(ValueError):
 
 
 class Channels:
-    def __init__(self, settings: Settings, broker: Broker) -> None:
+    def __init__(self, settings: Settings, broker: Broker, wording: Wording = MAIN) -> None:
         self._settings = settings
         self._broker = broker
+        self._wording = wording
         self._guides: dict[str, str] = {}
+
+    def worded(self, wording: Wording) -> Channels:
+        """The same data sources, described in another address's wording."""
+        return Channels(self._settings, self._broker, wording)
 
     def served(self) -> tuple[Channel, ...]:
         """Channels this server is configured for, whoever the user is."""
@@ -213,11 +207,8 @@ class Channels:
         return ChannelList(
             channels=usable,
             unavailable=unavailable,
-            choosing=CHOOSING,
-            next=(
-                "Before the first run_python on a channel, call get_data_source_guide(channel) "
-                "and follow it. Pass the same channel id to run_python."
-            ),
+            choosing=self._wording.choosing,
+            next=self._wording.fill(self._wording.next_step),
         )
 
     def summary(self, user_id: str) -> str:
@@ -236,6 +227,7 @@ class Channels:
         for path in (_PACKAGED / f"{channel.id}.md", _SOURCE / channel.guide_file):
             if path.is_file():
                 body = _FRONTMATTER.sub("", path.read_text(encoding="utf-8"), count=1).strip()
+                body = self._wording.guide_body(channel.id, body)
                 self._guides[channel.id] = body
                 return body
         raise FileNotFoundError(f"guide for channel {channel.id!r} is not installed")
@@ -248,7 +240,8 @@ class Channels:
         body = self._body(channel)
         header = (
             f"# Data source `{channel.id}`: {channel.name} ({channel.timing})\n\n"
-            f'Scripts for this source run with run_python(code, channel="{channel.id}") and '
+            f"Scripts for this source run with {self._wording.tool}(code, "
+            f'channel="{channel.id}") and '
             f"start with `import {channel.library} as {channel.alias}`. No other data library "
             'is importable in that run. Where this guide says what "this server" has or lacks, '
             "it means this data source; list_data_channels shows the user's other sources.\n"

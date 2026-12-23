@@ -165,9 +165,10 @@ class FakeSlashApi:
 
 
 class Harness:
-    def __init__(self, tmp: Path) -> None:
+    def __init__(self, tmp: Path, *, muse: bool = True) -> None:
         self.port = _free_port()
         self.base = f"http://127.0.0.1:{self.port}"
+        self.muse = f"http://localhost:{self.port}"
         self.fake = FakeKite()
         self.slash_api = FakeSlashApi()
         env = {
@@ -195,6 +196,7 @@ class Harness:
             "OPENAI_APPS_CHALLENGE_TOKEN": CHALLENGE_TOKEN,
             "SLASH_API_URL": "https://slash-api.test",
             "SLASH_API_JWT_SECRET": NSE_SECRET,
+            "ZAP_KITE_MCP_MUSE_URL": self.muse if muse else "",
         }
         self._old = {k: os.environ.get(k) for k in env}
         os.environ.update(env)
@@ -206,8 +208,7 @@ class Harness:
             cimd_resolver=_cimd_resolver,
             slash_api_transport=httpx.MockTransport(self.slash_api),
         )
-        mcp = srv.build_server(self.app)
-        asgi = srv.build_asgi(mcp, self.settings, srv.build_nse_server(self.app))
+        asgi = srv.build_site(self.app)
         for name in ("mcp", "uvicorn", "zap_kite_mcp"):
             logging.getLogger(name).setLevel(logging.WARNING)
         self._server = uvicorn.Server(
@@ -950,9 +951,10 @@ def test_desktop_client_document_with_loopback_redirect_on_any_port(h: Harness) 
     verifier, challenge = _pkce()
     auth = _authorize(web, CIMD_NATIVE_ID, redirect, challenge, resource=f"{h.base}/")
     txn = parse_qs(urlparse(auth.headers["location"]).query)["txn"][0]
-    assert "Requested by <strong>Desktop host</strong> (returns to 127.0.0.1)" in web.get(
-        "/login", params={"txn": txn}
-    ).text
+    assert (
+        "Requested by <strong>Desktop host</strong> (returns to 127.0.0.1)"
+        in web.get("/login", params={"txn": txn}).text
+    )
     q = _login(web, auth)
     tok = web.post(
         "/token",
