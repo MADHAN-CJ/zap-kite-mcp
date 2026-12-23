@@ -37,6 +37,7 @@ class Settings:
     gateway_url: str
     run_token: str
     cache_dir: Path
+    shared_cache_dir: Path | None
     call_budget: int
     risk_free_rate: float
     timeout_s: float
@@ -47,6 +48,7 @@ class Settings:
 
 
 def settings() -> Settings:
+    shared = os.environ.get("ZAPKITE_SHARED_CACHE_DIR", "").strip()
     return Settings(
         base_url=os.environ.get("KITE_BASE_URL", DEFAULT_BASE_URL).rstrip("/"),
         api_key=os.environ.get("KITE_API_KEY", "").strip(),
@@ -54,6 +56,7 @@ def settings() -> Settings:
         gateway_url=os.environ.get("ZAPKITE_GATEWAY_URL", "").strip().rstrip("/"),
         run_token=os.environ.get("ZAPKITE_RUN_TOKEN", "").strip(),
         cache_dir=Path(os.environ.get("ZAPKITE_CACHE_DIR") or "~/.zapkite").expanduser(),
+        shared_cache_dir=Path(shared) if shared else None,
         call_budget=_env_int("ZAPKITE_CALL_BUDGET", DEFAULT_CALL_BUDGET),
         risk_free_rate=_env_float("ZAPKITE_RISK_FREE_RATE", DEFAULT_RISK_FREE_RATE),
         timeout_s=_env_float("ZAPKITE_TIMEOUT_S", DEFAULT_TIMEOUT_S),

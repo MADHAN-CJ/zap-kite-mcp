@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Needs bubblewrap >= 0.8.0 (--disable-userns); Ubuntu 24.04 ships 0.9.0, 22.x only 0.6.
-bwrap --unshare-all --unshare-user --disable-userns --ro-bind / / /bin/true 2>/dev/null \
+# Needs bubblewrap >= 0.8.0 (--disable-userns, --size); Ubuntu 24.04 ships 0.9.0, 22.x only 0.6.
+bwrap --unshare-all --unshare-user --disable-userns --ro-bind / / --size 1048576 --tmpfs /tmp /bin/true 2>/dev/null \
   || { echo "Install bubblewrap >= 0.8.0 with --disable-userns support before deploying" >&2; exit 1; }
 APP=/opt/zap-kite-mcp-prod
 export UV_PYTHON_INSTALL_DIR=/var/lib/zapkiteprod/python
@@ -25,9 +25,8 @@ for key in ("ZAP_KITE_MCP_PUBLIC_URL", "ZAP_KITE_MCP_APP_URL", "RESEND_API_KEY",
         raise SystemExit(f"Missing production setting: {key}")
 if not settings.public_url.startswith("https://") or not settings.app_url.startswith("https://"):
     raise SystemExit("Production public URLs must use HTTPS")
-MUSE_URLS = ("https://mcp.slash.markets/muse", "https://mcp-server.slash.markets")
-if settings.muse_url and settings.muse_url not in MUSE_URLS:
-    raise SystemExit(f"Production ZAP_KITE_MCP_MUSE_URL must be one of: {', '.join(MUSE_URLS)}")
+if settings.muse_url not in ("", "https://mcp-server.slash.markets"):
+    raise SystemExit("Production ZAP_KITE_MCP_MUSE_URL must be https://mcp-server.slash.markets")
 REVIEWER_LOGIN_EMAIL = "mcp-review@theaicompany.org"
 if settings.dev_login_email or settings.dev_login_code:
     if settings.dev_login_email != REVIEWER_LOGIN_EMAIL or not settings.dev_login_code:

@@ -278,6 +278,10 @@ class FakeKite:
             return self._error(400, "InputException", "Missing X-Kite-Version")
         if request.url.path == "/session/token":
             return self._session(request)
+        if request.url.path == "/instruments":  # public at Kite: no login needed
+            return httpx.Response(
+                200, text=instruments_csv(self.rows), headers={"content-type": "text/csv"}
+            )
         if (
             request.headers.get("Authorization") != f"token {API_KEY}:{ACCESS_TOKEN}"
             or not self.token_valid
@@ -364,10 +368,6 @@ class FakeKite:
             return self._ok([{"sip_id": "s1"}])
         if path == "/gtt/triggers":
             return self._ok([{"id": 1, "status": "active"}])
-        if path == "/instruments":
-            return httpx.Response(
-                200, text=instruments_csv(self.rows), headers={"content-type": "text/csv"}
-            )
         if path in ("/quote", "/quote/ltp", "/quote/ohlc"):
             keys = q.get("i", [])
             limit = 500 if path == "/quote" else 1000

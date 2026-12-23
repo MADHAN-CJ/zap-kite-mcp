@@ -67,6 +67,11 @@ def _executable_links(executable: Path) -> list[tuple[Path, Path]]:
     raise SandboxUnavailable("Interpreter symlink chain is too deep")
 
 
+# Room for scripts that keep no files. Both folders live in memory, so they are capped.
+TEMP_WORKSPACE_BYTES = 128 * 1024 * 1024
+TEMP_TMP_BYTES = 64 * 1024 * 1024
+
+
 class Sandbox:
     def check_available(self) -> str:
         binary = shutil.which("bwrap") if sys.platform == "linux" else None
@@ -78,16 +83,22 @@ class Sandbox:
 
     def command(
         self,
-        workspace: Path,
+        workspace: Path | None,
         job: Path,
         env: dict[str, str],
         libraries: Sequence[ModuleType] = (zapkite,),
+        shared: Path | None = None,
     ) -> list[str]:
+        """The command line for one run. Without a `workspace` the script gets an empty folder
+        in memory that ends with the run. `shared` is mounted read-only at /shared."""
         binary = self.check_available()
         # Mount only interpreter trees and the public data library, never the repository,
         # service HOME, environment file, state root, or another customer's directory.
         roots = {Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve()}
-        if any(root == Path("/") or workspace.is_relative_to(root) for root in roots):
+        if any(
+            root == Path("/") or (workspace is not None and workspace.is_relative_to(root))
+            for root in roots
+        ):
             raise SandboxUnavailable("Interpreter prefix overlaps customer storage")
         command = [
             binary,
@@ -111,16 +122,15 @@ class Sandbox:
         for module in libraries:
             package = Path(str(module.__file__)).resolve().parent
             command += ["--ro-bind", str(package), f"/library/{package.name}"]
+        command += ["--proc", "/proc", "--dev", "/dev"]
+        if workspace is None:
+            command += ["--size", str(TEMP_TMP_BYTES), "--tmpfs", "/tmp"]
+            command += ["--size", str(TEMP_WORKSPACE_BYTES), "--tmpfs", "/workspace"]
+        else:
+            command += ["--tmpfs", "/tmp", "--bind", str(workspace.resolve()), "/workspace"]
+        if shared is not None:
+            command += ["--ro-bind", str(shared.resolve()), "/shared"]
         command += [
-            "--proc",
-            "/proc",
-            "--dev",
-            "/dev",
-            "--tmpfs",
-            "/tmp",
-            "--bind",
-            str(workspace.resolve()),
-            "/workspace",
             "--ro-bind",
             str(job.resolve()),
             "/job",

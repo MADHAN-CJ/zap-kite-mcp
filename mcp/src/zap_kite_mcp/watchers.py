@@ -53,6 +53,15 @@ BROKER_REASONS = {
 }
 
 
+# The address a watcher was created on. Nothing made on the second address keeps files.
+MAIN_ORIGIN = "main"
+MUSE_ORIGIN = "muse"
+
+
+def keeps_files(origin: str) -> bool:
+    return origin != MUSE_ORIGIN
+
+
 KITE_EXCHANGES = frozenset({"NSE", "BSE", "NFO", "BFO", "CDS", "MCX"})
 
 
@@ -187,6 +196,7 @@ class Watchers:
         expires_in_days: int = 30,
         market: str = "auto",
         channel: str = "kite",
+        origin: str = MAIN_ORIGIN,
     ) -> dict[str, Any] | str:
         symbol = symbol.strip().upper()[:40]
         label = " ".join(label.split())[:140]
@@ -223,7 +233,7 @@ class Watchers:
                 f"Watcher limit reached ({limit} armed). Cancel one on the watchers page first: "
                 f"{self.page_url}"
             )
-        result = self._runner.run(user_id, script, kind=source.id)
+        result = self._runner.run(user_id, script, kind=source.id, keep_files=keeps_files(origin))
         res = parse_result(result.stdout)
         if not res["ok"]:
             return (
@@ -234,10 +244,10 @@ class Watchers:
         wid = secrets.token_hex(8)
         expires = _now() + timedelta(days=expires_in_days)
         self._db.execute(
-            "INSERT INTO watchers (id, user_id, symbol, label, script, market, channel, "
+            "INSERT INTO watchers (id, user_id, symbol, label, script, market, channel, origin, "
             "check_every_s, status, baseline_done, latched, last_met, last_value, last_detail, "
             "last_checked_at, expires_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'ARMED', true, %s, %s, %s, %s, now(), %s)",
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'ARMED', true, %s, %s, %s, %s, now(), %s)",
             (
                 wid,
                 user_id,
@@ -246,6 +256,7 @@ class Watchers:
                 script,
                 mkt,
                 source.id,
+                origin,
                 check_every_minutes * 60,
                 res["met"],
                 res["met"],
@@ -455,7 +466,12 @@ class Watchers:
             if row["last_fired_at"] and (_now() - row["last_fired_at"]).total_seconds() < gap_s:
                 report["deferred"] += 1
                 continue
-            result = self._runner.run(user_id, str(row["script"]), kind=source.id)
+            result = self._runner.run(
+                user_id,
+                str(row["script"]),
+                kind=source.id,
+                keep_files=keeps_files(str(row["origin"])),
+            )
             if source.needs_broker and not isinstance(self._broker.creds(user_id), Creds):
                 report["pausedByBroker"] += self.pause_for_broker(
                     user_id, BROKER_REASONS["token_expired"]

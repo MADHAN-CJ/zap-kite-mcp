@@ -9,6 +9,7 @@ import os
 import sqlite3
 import tempfile
 import threading
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from . import client
@@ -90,33 +91,33 @@ def _float(v: str) -> float:
         return 0.0
 
 
-def _parse(csv_text: str) -> list[tuple[Any, ...]]:
-    reader = csv.DictReader(io.StringIO(csv_text))
-    rows: list[tuple[Any, ...]] = []
-    for r in reader:
+def _parse(lines: Iterable[str]) -> Iterator[tuple[Any, ...]]:
+    for r in csv.DictReader(lines):
         if not r.get("tradingsymbol") or not r.get("exchange"):
             continue
-        rows.append(
-            (
-                _int(r.get("instrument_token") or "0"),
-                _int(r.get("exchange_token") or "0"),
-                r["tradingsymbol"].strip(),
-                (r.get("name") or "").strip(),
-                _float(r.get("last_price") or "0"),
-                (r.get("expiry") or "").strip(),
-                _float(r.get("strike") or "0"),
-                _float(r.get("tick_size") or "0"),
-                _int(r.get("lot_size") or "0"),
-                (r.get("instrument_type") or "").strip(),
-                (r.get("segment") or "").strip(),
-                r["exchange"].strip(),
-            )
+        yield (
+            _int(r.get("instrument_token") or "0"),
+            _int(r.get("exchange_token") or "0"),
+            r["tradingsymbol"].strip(),
+            (r.get("name") or "").strip(),
+            _float(r.get("last_price") or "0"),
+            (r.get("expiry") or "").strip(),
+            _float(r.get("strike") or "0"),
+            _float(r.get("tick_size") or "0"),
+            _int(r.get("lot_size") or "0"),
+            (r.get("instrument_type") or "").strip(),
+            (r.get("segment") or "").strip(),
+            r["exchange"].strip(),
         )
-    return rows
 
 
 def _build(path: str) -> None:
-    rows = _parse(client.instruments_csv())
+    write_cache(path, io.StringIO(client.instruments_csv()))
+
+
+def write_cache(path: str, lines: Iterable[str]) -> int:
+    """Index the CSV lines of a dump into the cache file `path`, which appears only when it is
+    complete. Returns the number of instruments."""
     # PIDs repeat across sandbox namespaces; reserve a unique file atomically.
     fd, tmp = tempfile.mkstemp(
         prefix=os.path.basename(path) + ".",
@@ -129,18 +130,24 @@ def _build(path: str) -> None:
         try:
             con.executescript(_SCHEMA)
             con.executemany(
-                f"INSERT INTO instruments VALUES ({','.join('?' * len(_COLUMNS))})", rows
+                f"INSERT INTO instruments VALUES ({','.join('?' * len(_COLUMNS))})", _parse(lines)
             )
             con.commit()
+            count = int(con.execute("SELECT count(*) FROM instruments").fetchone()[0])
         finally:
             con.close()
         os.replace(tmp, path)
+        return count
     finally:
         with contextlib.suppress(FileNotFoundError):
             os.remove(tmp)
 
 
-def _prune(cache_dir: str, keep: str) -> None:
+def cache_filename() -> str:
+    return f"instruments-{today_ist().isoformat()}.sqlite3"
+
+
+def prune_cache(cache_dir: str, keep: str) -> None:
     for name in os.listdir(cache_dir):
         if name.startswith("instruments-") and name.endswith(".sqlite3") and name != keep:
             with contextlib.suppress(OSError):
@@ -154,13 +161,17 @@ def db() -> sqlite3.Connection:
     with _lock:
         if _conn is not None and _conn_day == day:
             return _conn
-        cache_dir = str(settings().cache_dir)
-        os.makedirs(cache_dir, exist_ok=True)
-        filename = f"instruments-{day}.sqlite3"
-        path = os.path.join(cache_dir, filename)
-        if not os.path.exists(path):
-            _build(path)
-            _prune(cache_dir, filename)
+        filename = cache_filename()
+        shared = settings().shared_cache_dir
+        if shared is not None and (shared / filename).exists():
+            path = str(shared / filename)
+        else:
+            cache_dir = str(settings().cache_dir)
+            os.makedirs(cache_dir, exist_ok=True)
+            path = os.path.join(cache_dir, filename)
+            if not os.path.exists(path):
+                _build(path)
+                prune_cache(cache_dir, filename)
         if _conn is not None:
             _conn.close()
         _conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)

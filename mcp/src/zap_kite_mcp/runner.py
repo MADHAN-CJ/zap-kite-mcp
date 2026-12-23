@@ -18,6 +18,7 @@ import zapkite
 from .config import Settings
 from .gateway import RunTokens
 from .sandbox import KITE, NSE, GatewayBridge, Sandbox
+from .stock_list import StockList
 from .wording import MAIN
 
 _ENV_PASS = ("TZ", "LANG", "LC_ALL")
@@ -44,21 +45,23 @@ class RunResult:
 
 
 class Runner:
-    def __init__(self, settings: Settings, tokens: RunTokens, gateway_url: str) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        tokens: RunTokens,
+        gateway_url: str,
+        stock_list: StockList | None = None,
+    ) -> None:
         self._settings = settings
         self._tokens = tokens
         self._gateway_url = gateway_url
+        self._stock_list = stock_list
         self._sandbox = Sandbox()
         settings.workspace_dir.mkdir(parents=True, exist_ok=True)
         settings.cache_dir.mkdir(parents=True, exist_ok=True)
 
     def workspace(self, user_id: str) -> Path:
-        if not user_id or any(
-            c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
-            for c in user_id
-        ):
-            raise ValueError("Invalid workspace identity")
-        ws = self._settings.workspace_dir / user_id
+        ws = self._settings.workspace_dir / _folder_name(user_id)
         if ws.is_symlink():
             raise ValueError("Workspace must not be a symlink")
         ws.mkdir(parents=True, exist_ok=True)
@@ -107,8 +110,10 @@ class Runner:
         timeout_s: int | None = None,
         kind: str = "kite",
         print_less: str = MAIN.print_less,
+        keep_files: bool = True,
     ) -> RunResult:
-        """Execute `code` in a namespace sandbox with only this user's workspace.
+        """Execute `code` in a namespace sandbox with only this user's workspace, or, without
+        `keep_files`, with an empty folder that ends with the run.
 
         `kind` picks the gateway and library: "kite" (zapkite, the user's Kite session) or
         "nse" (slashnse, the NSE data API). The run token stays in the host-side bridge, is
@@ -120,10 +125,16 @@ class Runner:
         gateway, libraries = (NSE, (slashnse,)) if kind == "nse" else (KITE, (zapkite,))
         s = self._settings
         timeout = max(1, min(int(timeout_s or s.script_timeout_s), s.script_max_timeout_s))
-        ws = self.workspace(user_id)
+        ws = self.workspace(user_id) if keep_files else None
         self._sandbox.check_available()
+        env, shared = self._env(kind), None
+        if kind == "kite" and not keep_files and self._stock_list is not None:
+            self._stock_list.ready()
+            shared = self._stock_list.folder
+            shared.mkdir(parents=True, exist_ok=True)
+            env["ZAPKITE_SHARED_CACHE_DIR"] = "/shared"
         # Never read/write host-side script files through a user-controlled workspace.
-        runs = s.state_dir / "scripts" / user_id
+        runs = s.state_dir / "scripts" / _folder_name(user_id)
         runs.mkdir(parents=True, exist_ok=True)
         _prune(runs)
         script = runs / f"run_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}.py"
@@ -138,7 +149,7 @@ class Runner:
                 with GatewayBridge(
                     job / "gateway.sock", self._gateway_url, token, s.call_budget, gateway
                 ):
-                    command = self._sandbox.command(ws, job, self._env(kind), libraries)
+                    command = self._sandbox.command(ws, job, env, libraries, shared)
                     proc = subprocess.Popen(
                         command,
                         env={"PATH": "/usr/bin:/bin"},
@@ -220,6 +231,15 @@ class _Capture:
         head = bytes(self._kept).decode("utf-8", "ignore")
         note = f"[output truncated: {self._total - self._limit} bytes omitted. {print_less}]"
         return f"{head}\n{note}", True
+
+
+def _folder_name(user_id: str) -> str:
+    """A user id that is safe as a folder name."""
+    if not user_id or any(
+        c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for c in user_id
+    ):
+        raise ValueError("Invalid workspace identity")
+    return user_id
 
 
 def _prune(runs: Path) -> int:

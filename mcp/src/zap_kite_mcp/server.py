@@ -63,7 +63,8 @@ from .nse_gateway import NseGateway
 from .oauth import LoginExpired, OAuthProvider, Resolver
 from .runner import Runner
 from .sessions import MarketSessions
-from .watchers import BROKER_REASONS, Watchers
+from .stock_list import StockList
+from .watchers import BROKER_REASONS, MAIN_ORIGIN, MUSE_ORIGIN, Watchers, keeps_files
 from .wording import MAIN, MUSE, Wording
 
 log = logging.getLogger("zap_kite_mcp")
@@ -112,7 +113,9 @@ class App:
     provider: OAuthProvider
     sessions: MarketSessions
     channels: Channels
+    stock_list: StockList
     wording: Wording = MAIN
+    origin: str = MAIN_ORIGIN
 
     def close(self) -> None:
         self.sessions.close()
@@ -135,7 +138,12 @@ def build_app(
     broker = Broker(settings, db)
     tokens = RunTokens()
     gateway_url = f"http://{settings.host}:{settings.port}"
-    runner = Runner(settings, tokens, gateway_url)
+    stock_list = StockList(
+        settings.cache_dir / "stock-list",
+        settings.kite_base_url,
+        kite_transport if isinstance(kite_transport, httpx.BaseTransport) else None,
+    )
+    runner = Runner(settings, tokens, gateway_url, stock_list)
     watchers_ref: list[Watchers] = []
 
     def on_token_expired(user_id: str) -> None:
@@ -171,6 +179,7 @@ def build_app(
         provider,
         sessions,
         channels,
+        stock_list,
     )
 
 
@@ -196,6 +205,7 @@ def muse_view(app: App) -> App:
         provider=app.provider.for_address(settings),
         channels=app.channels.worded(MUSE),
         wording=MUSE,
+        origin=MUSE_ORIGIN,
     )
 
 
@@ -214,15 +224,22 @@ def with_market_stamp(text: str, stamp: dict[str, Any]) -> str:
 
 
 class Sweeper(threading.Thread):
-    def __init__(self, watchers: Watchers, interval_s: int) -> None:
+    """Checks watchers on a timer and, when given one, keeps the shared stock list fresh."""
+
+    def __init__(
+        self, watchers: Watchers, interval_s: int, stock_list: StockList | None = None
+    ) -> None:
         super().__init__(name="watcher-sweeper", daemon=True)
         self._watchers = watchers
+        self._stock_list = stock_list
         self._interval = max(5, interval_s)
         self._stop = threading.Event()
 
     def run(self) -> None:
         while not self._stop.wait(self._interval):
             try:
+                if self._stock_list is not None:
+                    self._stock_list.refresh()
                 self._watchers.sweep()
             except Exception:
                 log.exception("sweep crashed")
@@ -338,6 +355,7 @@ def _is_openai_host(ctx: Context[Any, Any]) -> bool:
 def build_server(app: App, *, main_address: bool = True) -> KiteServer:
     s = app.settings
     w = app.wording
+    keep_files = keeps_files(app.origin)
     served = app.channels.served()
     description = w.fill(
         w.analysis,
@@ -437,9 +455,9 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
         description=description,
         annotations=ToolAnnotations(
             title=w.tool_title,
-            read_only_hint=False,
-            destructive_hint=True,
-            idempotent_hint=False,
+            read_only_hint=not keep_files,
+            destructive_hint=keep_files,
+            idempotent_hint=not keep_files,
             open_world_hint=False,
         ),
         meta=OAUTH_SCHEME,
@@ -472,7 +490,12 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
         async with run_gate:
             result = await anyio.to_thread.run_sync(
                 lambda: app.runner.run(
-                    user_id, code, timeout, kind=source.id, print_less=w.print_less
+                    user_id,
+                    code,
+                    timeout,
+                    kind=source.id,
+                    print_less=w.print_less,
+                    keep_files=keep_files,
                 )
             )
         text = with_market_stamp(
@@ -580,6 +603,7 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
                 expires_in_days,
                 market,
                 channel,
+                app.origin,
             )
         if isinstance(result, str):
             return WatcherCreated(created=False, error=result, watcher=None)
@@ -1025,7 +1049,7 @@ def build_site(app: App) -> ASGIApp:
 def serve(app: App) -> None:
     s = app.settings
     site = build_site(app)
-    sweeper = Sweeper(app.watchers, s.sweep_interval_s)
+    sweeper = Sweeper(app.watchers, s.sweep_interval_s, app.stock_list if s.muse_enabled else None)
     sweeper.start()
     log.info("zap-kite-mcp on http://%s:%s/  public %s", s.host, s.port, s.mcp_url)
     if s.nse_enabled:
