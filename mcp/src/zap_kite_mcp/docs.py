@@ -33,7 +33,7 @@ from .watchers import (
 )
 from .wording import Wording
 
-SUPPORT_EMAIL = "privacy@slash.markets"
+SUPPORT_EMAIL, PRIVACY_EMAIL = "support@slash.markets", "privacy@slash.markets"
 SECURITY_NAME, SECURITY_EMAIL = "Madhan", "madhan@revise.network"
 LEGAL_PAGES = {"terms": "Terms", "privacy": "Privacy policy", "support": "Support"}
 
@@ -516,7 +516,7 @@ def page(tools: Sequence[Tool], sources: Sequence[Channel], s: Settings, w: Word
                 "The user's /markets account, Zerodha connection and alerts created elsewhere "
                 "stay. Copies of alert emails and the history of checks are kept for the time "
                 "stated in the privacy policy.",
-                f"To delete everything, the user writes to {SUPPORT_EMAIL} from the email address "
+                f"To delete everything, the user writes to {PRIVACY_EMAIL} from the email address "
                 "of the account.",
             )
         ),
