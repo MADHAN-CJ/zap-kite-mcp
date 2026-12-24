@@ -89,6 +89,10 @@ class Settings:
     muse_max_concurrent_runs: int
     # Tool calls one user may make per minute on the second address.
     muse_user_calls_per_minute: int
+    # A second fixed-code account for Muse's reviewers, who need two. It works on the second address
+    # only; everywhere else this email address signs in with an emailed code. Empty = off.
+    muse_test_email: str = ""
+    muse_test_code: str = ""
     # Where the MCP endpoint is, right after public_url.
     mcp_path: str = "/"
 
@@ -206,4 +210,6 @@ def load_settings() -> Settings:
         muse_url=_muse_url(public_url),
         muse_max_concurrent_runs=_int("MUSE_MAX_CONCURRENT_RUNS", 2),
         muse_user_calls_per_minute=_int("MUSE_USER_CALLS_PER_MINUTE", 30),
+        muse_test_email=_env("MUSE_TEST_EMAIL").lower(),
+        muse_test_code=_env("MUSE_TEST_CODE"),
     )

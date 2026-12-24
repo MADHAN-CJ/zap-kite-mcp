@@ -30,6 +30,7 @@ TEST_DB = os.environ.get(
     "ZAP_KITE_MCP_TEST_DATABASE_URL", "postgresql://localhost/zap_kite_mcp_test"
 )
 DEV_EMAIL, DEV_CODE = "dev@example.com", "123456"
+MUSE_EMAIL, MUSE_CODE = "second@example.com", "654321"
 CHALLENGE_TOKEN = "openai-apps-challenge-token"
 CIMD_CLIENT_ID = "https://client.example/oauth/client.json"
 CIMD_REDIRECT = "https://client.example/cb"
@@ -198,6 +199,8 @@ class Harness:
             "SLASH_API_URL": "https://slash-api.test",
             "SLASH_API_JWT_SECRET": NSE_SECRET,
             "MUSE_USER_CALLS_PER_MINUTE": str(muse_calls),
+            "MUSE_TEST_EMAIL": MUSE_EMAIL,
+            "MUSE_TEST_CODE": MUSE_CODE,
             "ZAP_KITE_MCP_MUSE_URL": "" if muse == "off" else self.muse,
         }
         self._old = {k: os.environ.get(k) for k in env}

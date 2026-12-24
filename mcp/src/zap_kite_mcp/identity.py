@@ -38,15 +38,20 @@ class Identity:
         self._dev_misses: list[float] = []
         self._dev_lock = threading.Lock()
 
-    def _is_dev(self, email: str) -> bool:
+    def _fixed_code(self, email: str) -> str:
+        """The code of a test account, which is never emailed; empty for everybody else."""
         s = self._settings
-        return bool(s.dev_login_email and s.dev_login_code) and email == s.dev_login_email
+        if s.dev_login_email and email == s.dev_login_email:
+            return s.dev_login_code
+        if self._limited and s.muse_test_email and email == s.muse_test_email:
+            return s.muse_test_code
+        return ""
 
     def request_otp(self, raw_email: str, user_agent: str = "") -> None:
         email = raw_email.strip().lower()
         if not EMAIL_RE.match(email):
             raise IdentityError("Enter a valid email address.")
-        if self._is_dev(email):
+        if self._fixed_code(email):
             return
         recent = self._db.one(
             "SELECT id FROM otps WHERE email = %s "
@@ -79,7 +84,8 @@ class Identity:
 
     def verify_otp(self, raw_email: str, raw_code: str) -> tuple[str, str]:
         email, code = raw_email.strip().lower(), raw_code.strip()
-        ok = self._check_dev_code(code) if self._is_dev(email) else self._consume_code(email, code)
+        fixed = self._fixed_code(email)
+        ok = self._check_fixed_code(code, fixed) if fixed else self._consume_code(email, code)
         if not ok:
             raise IdentityError("Invalid or expired code.")
         row = self._db.one(
@@ -93,13 +99,13 @@ class Identity:
     def with_limits(self) -> Identity:
         return Identity(self._settings, self._db, self._mailer, limited=True)
 
-    def _check_dev_code(self, code: str) -> bool:
+    def _check_fixed_code(self, code: str, fixed: str) -> bool:
         with self._dev_lock:
             now = time.monotonic()
             self._dev_misses = [t for t in self._dev_misses if t > now - 3600]
             if self._limited and len(self._dev_misses) >= DEV_MAX_MISSES_PER_HOUR:
                 return False
-            if secrets.compare_digest(code.encode(), self._settings.dev_login_code.encode()):
+            if secrets.compare_digest(code.encode(), fixed.encode()):
                 return True
             self._dev_misses.append(now)
             return False

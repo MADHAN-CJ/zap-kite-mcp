@@ -27,6 +27,8 @@ from .test_server import (
     CIMD_REDIRECT,
     DEV_CODE,
     DEV_EMAIL,
+    MUSE_CODE,
+    MUSE_EMAIL,
     Harness,
     Mcp,
     _db_available,
@@ -135,6 +137,26 @@ def test_the_muse_address_uses_the_limits_and_the_main_one_does_not(h: Harness) 
         return web.post("/login/otp", data={"txn": txn, "code": CODE}).status_code
 
     assert (try_codes(h.muse), try_codes(h.base)) == (400, 302)
+
+
+def test_the_second_test_account_signs_in_on_the_muse_address_only(h: Harness) -> None:
+    def sign_in(base: str, email: str, code: str) -> tuple[int, int]:
+        """The status after the code, and how many codes were emailed."""
+        web = _web(base)
+        login = _authorize(web, CIMD_CLIENT_ID, CIMD_REDIRECT, _pkce()[1]).headers["location"]
+        txn = parse_qs(urlparse(login).query)["txn"][0]
+        h.app.db.execute("DELETE FROM otps WHERE email = %s", (email,))
+        h.app.mailer.sent.clear()
+        web.post("/login/email", data={"txn": txn, "email": email, "access": "read"})
+        status = web.post("/login/otp", data={"txn": txn, "code": code}).status_code
+        return status, len(h.app.mailer.sent)
+
+    assert sign_in(h.muse, MUSE_EMAIL, MUSE_CODE) == (302, 0)
+    assert sign_in(h.muse, MUSE_EMAIL, DEV_CODE) == (400, 0)
+    assert sign_in(h.muse, DEV_EMAIL, MUSE_CODE) == (400, 0)
+    assert sign_in(h.muse, DEV_EMAIL, DEV_CODE) == (302, 0)
+    # On the main address it is an ordinary address: a code is emailed, the fixed one is refused.
+    assert sign_in(h.base, MUSE_EMAIL, MUSE_CODE) == (400, 1)
 
 
 def test_sign_in_pages_cannot_be_framed(h: Harness) -> None:

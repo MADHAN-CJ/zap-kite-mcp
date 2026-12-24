@@ -16,6 +16,7 @@ sudo -u zapkiteprod -H bash -c "export UV_PYTHON_INSTALL_DIR=$UV_PYTHON_INSTALL_
 sudo -u zapkiteprod -H "$APP/mcp/.venv/bin/python" - <<'PYCONFIG'
 from dotenv import load_dotenv
 import os
+import re
 from urllib.parse import parse_qs, urlparse
 from zap_kite_mcp.config import load_settings
 load_dotenv("/opt/zap-kite-mcp-prod/.env", override=True)
@@ -33,6 +34,13 @@ if settings.dev_login_email or settings.dev_login_code:
         raise SystemExit(
             f"A fixed login code in production is allowed only for {REVIEWER_LOGIN_EMAIL}"
         )
+if settings.muse_test_email or settings.muse_test_code:
+    if not re.fullmatch(r"mcp-review\d+@theaicompany\.org", settings.muse_test_email):
+        raise SystemExit("MUSE_TEST_EMAIL must be a reviewer address (mcp-review<number>@theaicompany.org)")
+    if not re.fullmatch(r"\d{6}", settings.muse_test_code):
+        raise SystemExit("MUSE_TEST_CODE must be 6 digits")
+    if settings.muse_test_code == settings.dev_login_code:
+        raise SystemExit("The two test accounts must have different codes")
 if settings.host != "127.0.0.1":
     raise SystemExit("Production MCP must bind to loopback behind nginx")
 options = parse_qs(urlparse(settings.database_url).query).get("options", [])
