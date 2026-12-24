@@ -27,10 +27,14 @@ class IdentityError(RuntimeError):
 
 
 class Identity:
-    def __init__(self, settings: Settings, db: Database, mailer: Mailer) -> None:
+    def __init__(
+        self, settings: Settings, db: Database, mailer: Mailer, *, limited: bool = False
+    ) -> None:
+        """`limited`: refuse guessing and floods of codes (used on the second address)."""
         self._settings = settings
         self._db = db
         self._mailer = mailer
+        self._limited = limited
         self._dev_misses: list[float] = []
         self._dev_lock = threading.Lock()
 
@@ -51,7 +55,7 @@ class Identity:
         )
         if recent:
             raise IdentityError("A code was just sent. Wait a moment before requesting another.")
-        sent = self._db.one(
+        sent = self._limited and self._db.one(
             "SELECT count(*) AS n FROM otps "
             "WHERE email = %s AND created_at > now() - interval '1 hour'",
             (email,),
@@ -86,11 +90,14 @@ class Identity:
         assert row is not None
         return str(row["id"]), str(row["email"])
 
+    def with_limits(self) -> Identity:
+        return Identity(self._settings, self._db, self._mailer, limited=True)
+
     def _check_dev_code(self, code: str) -> bool:
         with self._dev_lock:
             now = time.monotonic()
             self._dev_misses = [t for t in self._dev_misses if t > now - 3600]
-            if len(self._dev_misses) >= DEV_MAX_MISSES_PER_HOUR:
+            if self._limited and len(self._dev_misses) >= DEV_MAX_MISSES_PER_HOUR:
                 return False
             if secrets.compare_digest(code.encode(), self._settings.dev_login_code.encode()):
                 return True
@@ -98,6 +105,18 @@ class Identity:
             return False
 
     def _consume_code(self, email: str, code: str) -> bool:
+        hashed = otp_hash(self._settings.session_secret, code, email)
+        if self._limited:
+            return self._consume_latest_code(email, hashed)
+        return bool(
+            self._db.query(
+                "UPDATE otps SET consumed_at = now() WHERE email = %s AND code_hash = %s "
+                "AND consumed_at IS NULL AND expires_at > now() RETURNING id",
+                (email, hashed),
+            )
+        )
+
+    def _consume_latest_code(self, email: str, hashed: str) -> bool:
         """Use up the latest code if it matches. A wrong try takes a share of its life instead,
         so it is dead after OTP_MAX_ATTEMPTS of them. One statement: the row lock makes
         simultaneous tries wait for each other, and each looks at `expires_at` again."""
@@ -110,7 +129,7 @@ class Identity:
             "AND consumed_at IS NULL AND expires_at > now() "
             "RETURNING consumed_at IS NOT NULL AS ok",
             {
-                "hash": otp_hash(self._settings.session_secret, code, email),
+                "hash": hashed,
                 "penalty": OTP_TTL_S / OTP_MAX_ATTEMPTS,
                 "email": email,
             },

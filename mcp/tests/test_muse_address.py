@@ -419,9 +419,9 @@ def test_switched_off_the_address_is_gone(
 
 def test_shared_program_separate_run_limit(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
     view = muse_view(h.app)
-    for part in ("db", "runner", "tokens", "gateway", "watchers", "broker", "identity"):
+    for part in ("db", "runner", "tokens", "gateway", "watchers", "broker"):
         assert getattr(view, part) is getattr(h.app, part), part
-    assert view.provider is not h.app.provider
+    assert view.provider is not h.app.provider and view.identity is not h.app.identity
     assert not view.settings.identity_assertion_enabled
     monkeypatch.setenv("MUSE_MAX_CONCURRENT_RUNS", "5")
     s = load_settings()

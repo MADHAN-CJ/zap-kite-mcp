@@ -234,6 +234,7 @@ def muse_view(app: App) -> App:
         app,
         settings=settings,
         provider=app.provider.for_address(settings),
+        identity=app.identity.with_limits(),
         channels=app.channels.worded(MUSE),
         wording=MUSE,
         origin=MUSE_ORIGIN,

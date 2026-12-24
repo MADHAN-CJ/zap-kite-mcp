@@ -66,7 +66,7 @@ def accepted(identity: Identity, email: str, code: str) -> bool:
 
 
 def test_a_code_dies_after_a_few_wrong_tries(h: Harness) -> None:
-    me = h.app.identity
+    me = h.app.identity.with_limits()
     send_code(h)
     assert not any(accepted(me, VICTIM, "000000") for _ in range(OTP_MAX_ATTEMPTS - 1))
     assert accepted(me, VICTIM, CODE)
@@ -77,11 +77,12 @@ def test_a_code_dies_after_a_few_wrong_tries(h: Harness) -> None:
 
 
 def test_simultaneous_tries_share_the_limit(h: Harness) -> None:
+    me = h.app.identity.with_limits()
     send_code(h)
     before = h.app.db.one("SELECT max(id) AS id FROM otps")
     assert before is not None
     with ThreadPoolExecutor(8) as pool:
-        list(pool.map(lambda i: accepted(h.app.identity, VICTIM, f"{i:06d}"), range(40)))
+        list(pool.map(lambda i: accepted(me, VICTIM, f"{i:06d}"), range(40)))
     # Only the tries before the code died count, each with the same share of its 10 minutes.
     row = h.app.db.one(
         "SELECT extract(epoch FROM expires_at - created_at)::int AS life FROM otps WHERE id = %s",
@@ -93,29 +94,47 @@ def test_simultaneous_tries_share_the_limit(h: Harness) -> None:
 def test_only_the_latest_code_works(h: Harness) -> None:
     send_code(h, "111111")
     send_code(h, "222222")
-    assert not accepted(h.app.identity, VICTIM, "111111")
-    assert accepted(h.app.identity, VICTIM, "222222")
+    me = h.app.identity.with_limits()
+    assert not accepted(me, VICTIM, "111111")
+    assert accepted(me, VICTIM, "222222")
 
 
 def test_codes_per_address_are_limited_per_hour(h: Harness) -> None:
+    me = h.app.identity.with_limits()
     email = "flood@example.com"
     for _ in range(OTP_MAX_PER_HOUR):
-        h.app.identity.request_otp(email)
+        me.request_otp(email)
         h.app.db.execute(
             "UPDATE otps SET created_at = created_at - interval '1 minute' WHERE email = %s",
             (email,),
         )
     with pytest.raises(IdentityError, match="Too many codes"):
-        h.app.identity.request_otp(email)
+        me.request_otp(email)
 
 
 def test_the_fixed_code_cannot_be_guessed_forever(h: Harness) -> None:
-    me = Identity(h.app.settings, h.app.db, h.app.mailer)
+    me = h.app.identity.with_limits()
     assert accepted(me, DEV_EMAIL, DEV_CODE)
     assert not any(accepted(me, DEV_EMAIL, "0") for _ in range(DEV_MAX_MISSES_PER_HOUR - 1))
     assert accepted(me, DEV_EMAIL, DEV_CODE)
     assert not accepted(me, DEV_EMAIL, "é")
     assert not accepted(me, DEV_EMAIL, DEV_CODE)
+
+
+def test_the_muse_address_uses_the_limits_and_the_main_one_does_not(h: Harness) -> None:
+    def try_codes(base: str) -> int:
+        web = _web(base)
+        login = _authorize(web, CIMD_CLIENT_ID, CIMD_REDIRECT, _pkce()[1]).headers["location"]
+        txn = parse_qs(urlparse(login).query)["txn"][0]
+        h.app.db.execute("DELETE FROM otps WHERE email = %s", (VICTIM,))
+        assert web.post("/login/email", data={"txn": txn, "email": VICTIM, "access": "read"})
+        h.app.db.execute("DELETE FROM otps WHERE email = %s", (VICTIM,))
+        send_code(h)
+        for _ in range(OTP_MAX_ATTEMPTS):
+            assert web.post("/login/otp", data={"txn": txn, "code": "000000"}).status_code == 400
+        return web.post("/login/otp", data={"txn": txn, "code": CODE}).status_code
+
+    assert (try_codes(h.muse), try_codes(h.base)) == (400, 302)
 
 
 def test_sign_in_pages_cannot_be_framed(h: Harness) -> None:

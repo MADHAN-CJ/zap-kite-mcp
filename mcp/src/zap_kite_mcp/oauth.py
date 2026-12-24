@@ -302,11 +302,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
     async def exchange_authorization_code(
         self, client: OAuthClientInformationFull, authorization_code: AuthorizationCode
     ) -> OAuthToken:
-        used = self._db.execute(
-            "DELETE FROM oauth_codes WHERE code = %s", (authorization_code.code,)
-        )
-        if not used:
-            raise TokenError("invalid_grant", "This code was already used.")
+        self._db.execute("DELETE FROM oauth_codes WHERE code = %s", (authorization_code.code,))
         return self._issue(
             client.client_id,
             authorization_code.subject or "",
