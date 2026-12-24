@@ -176,7 +176,12 @@ def build_app(
         if broker.mark_token_expired(user_id) and watchers_ref:
             watchers_ref[0].pause_for_broker(user_id, BROKER_REASONS["token_expired"])
 
-    sessions = MarketSessions(settings, transport=slash_api_transport)
+    sessions = MarketSessions(
+        settings,
+        transport=slash_api_transport
+        if isinstance(slash_api_transport, httpx.BaseTransport)
+        else None,
+    )
     gateway = Gateway(
         settings,
         broker,
@@ -234,6 +239,14 @@ def muse_view(app: App) -> App:
         origin=MUSE_ORIGIN,
     )
 
+
+# Sign-in pages: never inside another site's frame, never cached, no address passed on.
+PAGE_HEADERS = {
+    "Content-Security-Policy": "frame-ancestors 'none'",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+}
 
 MARKET_SECTION = "--- market ---"
 
@@ -705,7 +718,11 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
             return HTMLResponse(docs.page(await server.list_tools(), served, s, w))
 
     def page(title: str, body: str, status: int = 200) -> HTMLResponse:
-        return HTMLResponse(pages.shell(title, body, s.app_url), status_code=status)
+        return HTMLResponse(
+            pages.shell(title, body, s.app_url),
+            status_code=status,
+            headers=None if main_address else PAGE_HEADERS,
+        )
 
     expired_page: Callable[[], HTMLResponse] = lambda: page(  # noqa: E731
         "Sign in",

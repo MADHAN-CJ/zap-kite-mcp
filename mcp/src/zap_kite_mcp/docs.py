@@ -34,6 +34,7 @@ from .watchers import (
 from .wording import Wording
 
 SUPPORT_EMAIL = "support@revise.network"
+SECURITY_NAME, SECURITY_EMAIL = "Madhan", "madhan@revise.network"
 LEGAL_PAGES = {"terms": "Terms", "privacy": "Privacy policy", "support": "Support"}
 
 READ, WRITE, SENSITIVE = "Read", "Write", "Sensitive write"
@@ -538,6 +539,8 @@ def page(tools: Sequence[Tool], sources: Sequence[Channel], s: Settings, w: Word
         _table(("What", "Limit"), [(a, html.escape(b)) for a, b in _limits(s, w)]),
         '<h2 id="contact">Contact</h2>',
         f'<p>Support: <a href="mailto:{SUPPORT_EMAIL}">{SUPPORT_EMAIL}</a></p>',
+        f"<p>Security problems: {SECURITY_NAME}, "
+        f'<a href="mailto:{SECURITY_EMAIL}">{SECURITY_EMAIL}</a></p>',
         f"<p>{legal}</p>",
     ]
     return pages.shell("Connector documentation", "".join(body), s.app_url)

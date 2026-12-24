@@ -25,8 +25,12 @@ def test_login_code_email() -> None:
     assert "Sent to a@b.c because someone entered it on /markets." in m.html
     assert "Zap" not in m.html and "Slash Markets" not in m.html
     assert "482913" in m.text and "10 minutes" in m.text and "<" not in m.text
-    new = login_code("111222", email="n@b.c", returning=False, at="09:00 IST", device="Safari on iPhone")
-    assert "Sign-up code" in new.html and "finish signing up" in new.html and "short tour" in new.html
+    new = login_code(
+        "111222", email="n@b.c", returning=False, at="09:00 IST", device="Safari on iPhone"
+    )
+    assert (
+        "Sign-up code" in new.html and "finish signing up" in new.html and "short tour" in new.html
+    )
     assert device_label("Mozilla/5.0 (Macintosh) Chrome/1 Safari/1") == "Chrome on Mac"
     assert device_label("Mozilla/5.0 (iPhone) Safari/1") == "Safari on iPhone"
     assert device_label("curl/8") == "Browser"

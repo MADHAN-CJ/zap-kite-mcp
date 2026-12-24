@@ -113,9 +113,11 @@ def _live_status() -> dict[str, Any] | None:
             r = session().transport.get("market/status", (), 5.0)
             payload = r.json()
             data = payload.get("data") if isinstance(payload, dict) else None
-            exchanges = data.get("exchanges") if isinstance(data, dict) else None
-            if r.status != 200 or not isinstance(exchanges, dict):
+            if r.status != 200 or not isinstance(data, dict):
                 raise ValueError(f"HTTP {r.status}")
+            exchanges = data.get("exchanges")
+            if not isinstance(exchanges, dict):
+                raise ValueError("no exchanges in the answer")
             now = now_ist()
             markets = {
                 ex: {

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import re
 import secrets
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 from .config import Settings
@@ -13,6 +15,11 @@ from .mail import Mailer
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 OTP_TTL_S = 600
 OTP_COOLDOWN_S = 45
+# The web app uses the same codes and the same limits (its lib/server/otp.ts).
+OTP_MAX_ATTEMPTS = 5
+OTP_MAX_PER_HOUR = 5
+# The fixed code never expires, so wrong tries are counted per hour.
+DEV_MAX_MISSES_PER_HOUR = 20
 
 
 class IdentityError(RuntimeError):
@@ -24,6 +31,8 @@ class Identity:
         self._settings = settings
         self._db = db
         self._mailer = mailer
+        self._dev_misses: list[float] = []
+        self._dev_lock = threading.Lock()
 
     def _is_dev(self, email: str) -> bool:
         s = self._settings
@@ -42,6 +51,13 @@ class Identity:
         )
         if recent:
             raise IdentityError("A code was just sent. Wait a moment before requesting another.")
+        sent = self._db.one(
+            "SELECT count(*) AS n FROM otps "
+            "WHERE email = %s AND created_at > now() - interval '1 hour'",
+            (email,),
+        )
+        if sent and sent["n"] >= OTP_MAX_PER_HOUR:
+            raise IdentityError("Too many codes were requested. Try again in an hour.")
         code = f"{secrets.randbelow(900000) + 100000}"
         self._db.execute(
             "INSERT INTO otps (email, code_hash, expires_at) "
@@ -59,16 +75,7 @@ class Identity:
 
     def verify_otp(self, raw_email: str, raw_code: str) -> tuple[str, str]:
         email, code = raw_email.strip().lower(), raw_code.strip()
-        if self._is_dev(email):
-            ok = secrets.compare_digest(code, self._settings.dev_login_code)
-        else:
-            ok = bool(
-                self._db.query(
-                    "UPDATE otps SET consumed_at = now() WHERE email = %s AND code_hash = %s "
-                    "AND consumed_at IS NULL AND expires_at > now() RETURNING id",
-                    (email, otp_hash(self._settings.session_secret, code, email)),
-                )
-            )
+        ok = self._check_dev_code(code) if self._is_dev(email) else self._consume_code(email, code)
         if not ok:
             raise IdentityError("Invalid or expired code.")
         row = self._db.one(
@@ -78,6 +85,37 @@ class Identity:
         )
         assert row is not None
         return str(row["id"]), str(row["email"])
+
+    def _check_dev_code(self, code: str) -> bool:
+        with self._dev_lock:
+            now = time.monotonic()
+            self._dev_misses = [t for t in self._dev_misses if t > now - 3600]
+            if len(self._dev_misses) >= DEV_MAX_MISSES_PER_HOUR:
+                return False
+            if secrets.compare_digest(code.encode(), self._settings.dev_login_code.encode()):
+                return True
+            self._dev_misses.append(now)
+            return False
+
+    def _consume_code(self, email: str, code: str) -> bool:
+        """Use up the latest code if it matches. A wrong try takes a share of its life instead,
+        so it is dead after OTP_MAX_ATTEMPTS of them. One statement: the row lock makes
+        simultaneous tries wait for each other, and each looks at `expires_at` again."""
+        rows = self._db.query(
+            "UPDATE otps SET "
+            "consumed_at = CASE WHEN code_hash = %(hash)s THEN now() END, "
+            "expires_at = CASE WHEN code_hash = %(hash)s THEN expires_at "
+            "ELSE expires_at - make_interval(secs => %(penalty)s) END "
+            "WHERE id = (SELECT id FROM otps WHERE email = %(email)s ORDER BY id DESC LIMIT 1) "
+            "AND consumed_at IS NULL AND expires_at > now() "
+            "RETURNING consumed_at IS NOT NULL AS ok",
+            {
+                "hash": otp_hash(self._settings.session_secret, code, email),
+                "penalty": OTP_TTL_S / OTP_MAX_ATTEMPTS,
+                "email": email,
+            },
+        )
+        return bool(rows and rows[0]["ok"])
 
     def email_of(self, user_id: str) -> str | None:
         row = self._db.one("SELECT email FROM users WHERE id = %s", (user_id,))

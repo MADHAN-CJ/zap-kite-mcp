@@ -71,6 +71,7 @@ def _executable_links(executable: Path) -> list[tuple[Path, Path]]:
 TEMP_WORKSPACE_BYTES = 128 * 1024 * 1024
 TEMP_TMP_BYTES = 64 * 1024 * 1024
 MEMORY_BYTES = 512 * 1024 * 1024
+TEMP_PROCESSES = 64
 
 
 class Sandbox:
@@ -127,6 +128,8 @@ class Sandbox:
         if workspace is None:
             command += ["--size", str(TEMP_TMP_BYTES), "--tmpfs", "/tmp"]
             command += ["--size", str(TEMP_WORKSPACE_BYTES), "--tmpfs", "/workspace"]
+            command += ["--size", str(TEMP_TMP_BYTES), "--tmpfs", "/dev/shm"]
+            command += ["--remount-ro", "/dev"]
         else:
             command += ["--tmpfs", "/tmp", "--bind", str(workspace.resolve()), "/workspace"]
         if shared is not None:
@@ -142,12 +145,20 @@ class Sandbox:
         ]
         for key, value in env.items():
             command += ["--setenv", key, value]
+        # If the service runs out of memory, the kernel should pick the script, not the server.
+        own_limits = (
+            f"resource.setrlimit(resource.RLIMIT_NPROC,({TEMP_PROCESSES},{TEMP_PROCESSES}));"
+            "open('/proc/self/oom_score_adj','w').write('1000');"
+            if workspace is None
+            else ""
+        )
         # Hard resource limits cannot be raised by the submitted program.
         bootstrap = (
             "import resource,runpy,sys;"
             f"resource.setrlimit(resource.RLIMIT_AS,({MEMORY_BYTES},{MEMORY_BYTES}));"
             "resource.setrlimit(resource.RLIMIT_FSIZE,(67108864,67108864));"
             "resource.setrlimit(resource.RLIMIT_NOFILE,(128,128));"
+            f"{own_limits}"
             "sys.path.insert(0,'/library');runpy.run_path('/job/code.py',run_name='__main__')"
         )
         return [*command, "--", sys.executable, "-I", "-u", "-c", bootstrap]

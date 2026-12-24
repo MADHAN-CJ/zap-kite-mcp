@@ -31,6 +31,8 @@ ReadWritePaths=/var/lib/zapkiteprod
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 LockPersonality=true
 MemoryMax=1G
+# Out of memory: the kernel ends one process (a script marks itself first); keep the rest running.
+OOMPolicy=continue
 CPUQuota=200%
 TasksMax=256
 LimitNOFILE=4096

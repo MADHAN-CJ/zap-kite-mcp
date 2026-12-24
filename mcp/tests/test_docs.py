@@ -7,6 +7,7 @@ import re
 import sys
 from collections.abc import Iterator
 from dataclasses import replace
+from pathlib import Path
 
 import anyio
 import httpx
@@ -179,6 +180,12 @@ def test_errors_on_the_page_are_the_real_ones(h: Harness, page: str) -> None:
     assert words(said) in plain(page)
     refused = httpx.post(f"{h.muse}/", json={})
     assert refused.status_code == 401 and "www-authenticate" in refused.headers
+
+
+def test_security_contact_is_the_same_everywhere(page: str) -> None:
+    policy = (Path(__file__).resolve().parents[2] / "SECURITY.md").read_text(encoding="utf-8")
+    assert f"mailto:{docs.SECURITY_EMAIL}" in page
+    assert docs.SECURITY_NAME in policy and docs.SECURITY_EMAIL in policy
 
 
 def test_links_lead_somewhere(h: Harness, page: str) -> None:

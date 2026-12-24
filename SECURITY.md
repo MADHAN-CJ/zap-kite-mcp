@@ -1,7 +1,7 @@
 # Security
 
-Report vulnerabilities privately through GitHub's "Report a vulnerability" form on this
-repository rather than in a public issue. Include steps to reproduce and the affected version.
+Report vulnerabilities privately rather than in a public issue: write to Madhan at
+madhan@revise.network, or use GitHub's "Report a vulnerability" form on this repository. Include steps to reproduce and the affected version.
 
 Design notes relevant to reviewers:
 

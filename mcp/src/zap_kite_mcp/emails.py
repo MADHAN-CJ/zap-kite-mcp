@@ -79,17 +79,27 @@ _APP_MONO = "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"
 _APP_SERIF = "'Source Serif 4',Georgia,'Times New Roman',serif"
 
 
+# Sign in the user agent and the name to show; the first match wins.
+_BROWSERS = (
+    ("Edg/", "Edge"),
+    ("Firefox/", "Firefox"),
+    ("Chrome/", "Chrome"),
+    ("Safari/", "Safari"),
+)
+_DEVICES = (
+    ("iPhone", "iPhone"),
+    ("iPad", "iPad"),
+    ("Android", "Android"),
+    ("Macintosh", "Mac"),
+    ("Windows", "Windows"),
+    ("Linux", "Linux"),
+)
+
+
 def device_label(agent: str) -> str:
     """Same wording as the app: 'Chrome on Mac', 'Safari on iPhone', … or just the browser."""
-    a = agent or ""
-    browser = (
-        "Edge" if "Edg/" in a else "Firefox" if "Firefox/" in a else "Chrome" if "Chrome/" in a
-        else "Safari" if "Safari/" in a else "Browser"
-    )
-    device = (
-        "iPhone" if "iPhone" in a else "iPad" if "iPad" in a else "Android" if "Android" in a
-        else "Mac" if "Macintosh" in a else "Windows" if "Windows" in a else "Linux" if "Linux" in a else ""
-    )
+    browser = next((name for sign, name in _BROWSERS if sign in (agent or "")), "Browser")
+    device = next((name for sign, name in _DEVICES if sign in (agent or "")), "")
     return f"{browser} on {device}" if device else browser
 
 

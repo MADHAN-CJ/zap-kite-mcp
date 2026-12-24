@@ -6,6 +6,7 @@ import dataclasses
 import json
 import secrets
 from datetime import datetime
+from typing import Any
 
 import httpx
 import jwt
@@ -39,8 +40,8 @@ def settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
     return load_settings()
 
 
-def status_payload(nfo_open: bool = True, holiday: str | None = None) -> dict:
-    def ex(open_: bool, opens: str, closes: str, idx: str | None = None) -> dict:
+def status_payload(nfo_open: bool = True, holiday: str | None = None) -> dict[str, Any]:
+    def ex(open_: bool, opens: str, closes: str, idx: str | None = None) -> dict[str, Any]:
         phase = "holiday" if holiday else ("open" if open_ else "closed")
         return {
             "open": open_ and not holiday,
@@ -75,7 +76,7 @@ def status_payload(nfo_open: bool = True, holiday: str | None = None) -> dict:
 
 
 class Upstream:
-    def __init__(self, payload: dict | None = None) -> None:
+    def __init__(self, payload: dict[str, Any] | None = None) -> None:
         self.calls: list[httpx.Request] = []
         self.payload = payload or status_payload()
         self.fail = False
@@ -210,12 +211,12 @@ def test_gateway_serves_market_status_without_a_kite_session(settings: Settings)
     snap = {"source": "slash-api", "exchanges": {"NFO": {"open": True}}}
     gw = Gateway(
         settings,
-        NoBroker(),
+        NoBroker(),  # type: ignore[arg-type]
         tokens,
         lambda _u: None,
         transport=httpx.MockTransport(lambda r: httpx.Response(500)),
         sessions=lambda: snap,
-    )  # type: ignore[arg-type]
+    )
     app = Starlette(routes=[Route("/kite/{path:path}", gw.handle, methods=["GET", "POST"])])
     with TestClient(app) as c:
         token = tokens.issue("u1")

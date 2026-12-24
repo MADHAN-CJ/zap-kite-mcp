@@ -35,6 +35,9 @@ The runtime is read-only inside the sandbox even when the service user owns the 
 installation. A clean environment, dropped capabilities, isolated PID namespace,
 parent-death handling, and process-group timeout cleanup constrain each invocation.
 Hard address-space, individual-file-size, and descriptor limits are also set.
+Runs that keep no files (the second address) also have size limits on `/tmp`, `/dev/shm` and
+`/workspace`, a process limit, and mark themselves as the first thing the kernel should end
+when the service runs out of memory. `tests/test_attacks.py` checks these with a hostile script.
 These are not complete tenant quotas: total disk use, aggregate resource accounting,
 and streamed output limiting remain part of review finding 10. This boundary relies
 on a maintained Linux kernel and Bubblewrap; it does not claim protection against
