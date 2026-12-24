@@ -1,0 +1,12 @@
+[Unit]
+Description=Every morning, also at weekends: is the test account connected to Zerodha?
+
+[Timer]
+OnCalendar=*-*-* 08:00:00 Asia/Kolkata
+OnCalendar=*-*-* 09:00:00 Asia/Kolkata
+OnCalendar=*-*-* 11:00:00 Asia/Kolkata
+OnCalendar=*-*-* 15:00:00 Asia/Kolkata
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -41,6 +41,7 @@ if options != ["-csearch_path=prod"]:
 print("Production configuration validated")
 PYCONFIG
 install -m 644 "$APP/deploy/$UNIT.service" "/etc/systemd/system/$UNIT.service"
+install -m 644 "$APP"/deploy/zap-kite-test-account.{service,timer} /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable "$UNIT"
 systemctl restart "$UNIT"
@@ -58,5 +59,6 @@ if [ "$READY" != true ]; then
   exit 1
 fi
 systemctl is-active "$UNIT"
+systemctl enable --now zap-kite-test-account.timer
 echo
 git -C "$APP" log -1 --format='deployed %h %s'

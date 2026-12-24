@@ -43,7 +43,7 @@ from .test_server import (
 )
 from .test_server import _authorize as _authorize_with
 
-TOOL = "analyze_markets_and_portfolio"
+TOOL = "analyze_markets"
 
 pytestmark = pytest.mark.skipif(not _db_available(), reason="no Postgres")
 

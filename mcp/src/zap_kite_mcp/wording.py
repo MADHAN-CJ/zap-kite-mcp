@@ -253,7 +253,7 @@ READ_ONLY, MANAGE_ALERTS = "read", "manage"
 _WATCHER_ID = "The id of the alert, from list_watchers or create_watcher."
 
 MUSE = Wording(
-    tool="analyze_markets_and_portfolio",
+    tool="analyze_markets",
     tool_title="Analyse markets and your portfolio",
     analysis=MUSE_ANALYSIS_DESCRIPTION,
     instructions=INSTRUCTIONS,
@@ -366,7 +366,7 @@ MUSE = Wording(
         ),
     },
     arguments={
-        "analyze_markets_and_portfolio": {
+        "analyze_markets": {
             "code": (
                 "The complete Python script, written from get_data_source_guide(channel). It does "
                 "the calculation and prints a short result, not raw candles or whole option chains."

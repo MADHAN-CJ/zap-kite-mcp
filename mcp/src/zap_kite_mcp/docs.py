@@ -96,7 +96,7 @@ NOTES: dict[str, ToolNotes] = {
         ),
         effect=NO_EFFECT,
     ),
-    "analyze_markets_and_portfolio": ToolNotes(
+    "analyze_markets": ToolNotes(
         returns=(
             "Text in up to four parts: the exit code and duration, whether each market is open "
             "(`--- market ---`), what the script printed (`--- stdout ---`) and its error output "

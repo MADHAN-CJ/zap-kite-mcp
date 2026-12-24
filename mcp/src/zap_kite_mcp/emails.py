@@ -279,3 +279,35 @@ def session_paused(page_url: str, logomark_paths: str = "") -> Email:
             f"automatically:\n{page_url}\n\n{footer}"
         ),
     )
+
+
+def test_account_reminder(account: str, app_url: str, logomark_paths: str = "") -> Email:
+    """To our own team, not to users."""
+    lead = (
+        "The test account that reviewers use is not connected to Zerodha right now, so they "
+        "can't see any account data."
+    )
+    steps = [
+        f"Open {app_url} and sign in as {account}.",
+        "Connect Zerodha and finish the Zerodha login.",
+    ]
+    items = "".join(f'<li style="margin:0 0 8px">{html.escape(s)}</li>' for s in steps)
+    footer = (
+        "Zerodha ends every login at about 6 in the morning, so this is needed every day. "
+        "The reminders stop for the day once the account is connected."
+    )
+    return Email(
+        subject="Log the test account in to Zerodha",
+        html=_shell(
+            lead,
+            "Log the test account in to Zerodha.",
+            _p(lead)
+            + f'<ol style="margin:0 0 24px;padding-left:20px">{items}</ol>'
+            + _p(_button("Open /markets", app_url)),
+            footer,
+            logomark_paths,
+        ),
+        text=f"{lead}\n\n"
+        + "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
+        + f"\n\n{footer}",
+    )
