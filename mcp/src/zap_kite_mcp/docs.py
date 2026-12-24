@@ -33,7 +33,7 @@ from .watchers import (
 )
 from .wording import Wording
 
-SUPPORT_EMAIL = "support@revise.network"
+SUPPORT_EMAIL = "privacy@slash.markets"
 SECURITY_NAME, SECURITY_EMAIL = "Madhan", "madhan@revise.network"
 LEGAL_PAGES = {"terms": "Terms", "privacy": "Privacy policy", "support": "Support"}
 
