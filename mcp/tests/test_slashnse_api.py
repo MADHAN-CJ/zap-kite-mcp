@@ -158,6 +158,26 @@ def test_daily_and_continuous_use_the_2000_day_cap(api: FakeApi) -> None:
         n.daily_candles("NSE:TCS", from_date="2026-12-09", to_date="2026-12-01")
 
 
+def test_left_out_history_is_explained_in_meta(api: FakeApi) -> None:
+    note = {"NSE:X": "2026-10-19: History starts here: …"}
+
+    def daily(request: httpx.Request) -> dict[str, Any]:
+        old = request.url.params["from"] < "2020-01-01"
+        return {"data": {"candles": []}, **({"notes": note} if old else {})}
+
+    api.routes["candles/daily"] = daily
+    assert n.daily_candles("X", from_date="2016-01-01", to_date="2026-12-09") == []
+    assert n.meta()["notes"] == note  # said by the first of two requests, kept until the end
+    n.daily_candles("X", from_date="2026-12-01", to_date="2026-12-09")
+    assert "notes" not in n.meta()
+    api.routes["prices/latest"] = lambda _: {
+        "data": {"NSE:X": {"price": None, "time": None}},
+        "missing": [],
+        "notes": note,
+    }
+    assert n.ltp("X") == {} and n.meta()["notes"] == note
+
+
 def test_instrument_lookups_and_market(api: FakeApi) -> None:
     api.routes["instruments/resolve"] = lambda r: {
         "key": "NSE_IDX:NIFTY 50",

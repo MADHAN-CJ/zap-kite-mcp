@@ -29,7 +29,16 @@ data only.
   `partial == True` until the session's last bar arrives.
 - `ohlc()` gives `change` / `change_pct` against NSE's **official** previous close
   (`prev_close_source == "official"`), as broker apps show it.
-- Candles are **as traded** (not split/bonus adjusted). Continuous futures are **not
+- All prices and volumes (candles, `ltp`, `ohlc`) are **already corrected for splits and
+  bonuses**. Never correct them again. Dividends, rights issues and demergers are **not**
+  corrected: the price can step down that day without anyone losing that money.
+- A candle or `ohlc()` entry with a **`corporate_action`** field names what happened that day.
+  Mention it when a move or a return crosses that date.
+- When older prices cannot be compared with today's, they are left out: the first row says
+  "History starts here: …" and `n.meta()["notes"]` says why, also when no rows come back. Tell
+  the user; never fill the gap from memory.
+- Daily history: shares and indices since January 2024, futures since 2 December 2026.
+  Futures volume and OI are in shares, not contracts. Continuous futures are **not
   back-adjusted**: expect a step at each roll.
 - Coverage: NSE cash (all series), NSE indices (a few G-Sec / newer indices are absent),
   NFO index and stock futures. No options, depth, BSE, MCX or currency.
@@ -47,7 +56,7 @@ data only.
 - Files persist in the working directory between calls. Scripts are killed after 60 s by
   default (`timeout_seconds` up to 180).
 - `print(n.help_api())` lists every function with its first doc line.
-- After any call, `n.meta()` → `{delayed, delay_seconds, data_as_of, missing?}`. Use
+- After any call, `n.meta()` → `{delayed, delay_seconds, data_as_of, missing?, notes?}`. Use
   `data_as_of` (newest stored minute, IST) when the user cares about freshness.
 
 ## Errors that mean something
@@ -81,11 +90,12 @@ n.ltp(["NSE:TCS", "NIFTY", "BANKNIFTY"])      # {key: price}  (15 min delayed)
 n.ltp_of("RELIANCE")                          # one float
 n.latest(["NSE:TCS"])                         # {key: {price, time}}
 n.ohlc(["NSE:TCS", "NIFTY"])                  # {key: {date, open, high, low, close, volume, oi, last_time,
-                                              #   official_close, prev_close, prev_close_source, change, change_pct}}
+                                              #   official_close, prev_close, prev_close_source, change, change_pct,
+                                              #   corporate_action?}}
 n.intraday_candles("NSE:TCS", 15, days_back=5)          # [{time, open, high, low, close, volume, oi}]
 n.intraday_candles("NIFTY", 5, from_date="2026-12-01", to_date="2026-12-05", session="all")
 n.daily_candles("NSE:TCS", days_back=365)               # [{date, open, high, low, close, volume, oi,
-                                                        #   settlement_price, source, partial}]
+                                                        #   settlement_price, source, partial, corporate_action?}]
 n.continuous_futures("NIFTY", days_back=500)            # daily + {contract, expiry}
 n.market_status()   n.holidays(2027)
 ```

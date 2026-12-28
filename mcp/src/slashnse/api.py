@@ -91,10 +91,15 @@ def _candles(
     **params: Any,
 ) -> list[Row]:
     rows: dict[str, Row] = {}
+    notes: dict[str, str] = {}
     for start, end, back in _windows(*window, max_days):
-        data = _data(path, **params, **{"from": start, "to": end, "days_back": back})
-        for row in data.get("candles", []):
+        query = {**params, "from": start, "to": end, "days_back": back}
+        body = _http.session().get(path, query)
+        notes.update(body.get("notes") or {})
+        for row in (body.get("data") or {}).get("candles", []):
             rows[str(row[key])] = row
+    if notes:
+        _http.session().last_meta["notes"] = notes
     return [rows[k] for k in sorted(rows)]
 
 
@@ -157,12 +162,16 @@ def futures_list(underlying: str, include_expired: bool = False) -> list[Row]:
 def _prices(path: str, instruments: Refs) -> tuple[dict[str, Any], list[str]]:
     data: dict[str, Any] = {}
     missing: list[str] = []
+    notes: dict[str, str] = {}
     refs = _refs(instruments)
     for i in range(0, len(refs), BATCH):
         body = _http.session().get(path, {"instruments": refs[i : i + BATCH]})
         data.update(body.get("data") or {})
         missing += body.get("missing") or []
+        notes.update(body.get("notes") or {})
     _http.session().last_meta["missing"] = missing
+    if notes:
+        _http.session().last_meta["notes"] = notes
     return data, missing
 
 
@@ -198,7 +207,8 @@ def ohlc(instruments: Refs) -> dict[str, Row]:
     last_time, official_close, prev_close, prev_close_source, change, change_pct}}.
     prev_close is NSE's OFFICIAL previous close (prev_close_source "official"; "computed" only
     if NSE's file is not loaded); change/change_pct are against it. official_close is filled
-    once NSE publishes the session (~16:30 IST cash, ~19:20 F&O). Instruments with no session
+    once NSE publishes the session (~16:30 IST cash, ~19:20 F&O). corporate_action is present
+    when a split, bonus, dividend… went ex since prev_close. Instruments with no session
     data are left out; unknown refs are in meta()["missing"].
     """
     data, _ = _prices("prices/day-ohlc", instruments)
@@ -248,7 +258,9 @@ def daily_candles(
 
     source "official" = NSE's end-of-day file (official close, futures settlement price);
     "computed" = built from the 15-min-delayed minute feed for a day NSE has not published yet
-    (normally today), with partial=True until the session's last bar is in.
+    (normally today), with partial=True until the session's last bar is in. Prices and volumes
+    are already corrected for splits and bonuses; a row with corporate_action names what happened.
+    If comparable history starts later than asked, meta()["notes"] says why.
     """
     return _candles(
         "candles/daily",
@@ -301,7 +313,7 @@ def holidays(year: int | None = None) -> list[Row]:
 
 
 def meta() -> Row:
-    """Metadata of the last call: {delayed, delay_seconds, data_as_of (newest stored minute, IST), missing?}."""
+    """Metadata of the last call: {delayed, delay_seconds, data_as_of (newest stored minute, IST), missing?, notes?}."""
     return dict(_http.session().last_meta)
 
 
