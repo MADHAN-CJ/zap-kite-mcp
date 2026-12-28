@@ -467,6 +467,13 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
         access = get_access_token()
         return access.subject if access and access.subject else None
 
+    def origin() -> str:
+        """Where an alert made by this call belongs."""
+        access = get_access_token()
+        if main_address or access is None:
+            return app.origin
+        return str((access.claims or {}).get("origin") or app.origin)
+
     @server.tool(
         name="list_data_channels",
         title="List data sources",
@@ -685,7 +692,7 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
                 expires_in_days,
                 market,
                 channel,
-                app.origin,
+                origin(),
             )
         if isinstance(result, str):
             return WatcherCreated(created=False, error=result, watcher=None)

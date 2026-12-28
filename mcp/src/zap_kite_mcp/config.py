@@ -14,9 +14,13 @@ SCOPE = "kite:read"
 MUSE_READ_SCOPE = "markets:read"
 MUSE_ALERTS_SCOPE = "alerts:write"
 
-# The address a watcher or a login was made on. Nothing made on the second address keeps files.
+# Where a watcher or a login was made: on the main address, or on the second one, which tells
+# Claude apart from Muse so that disconnecting one leaves the other's alerts alone. Nothing made
+# on the second address keeps files.
 MAIN_ORIGIN = "main"
 MUSE_ORIGIN = "muse"
+CLAUDE_ORIGIN = "claude"
+SECOND_ADDRESS_ORIGINS = (MUSE_ORIGIN, CLAUDE_ORIGIN)
 MAX_REQUEST_BYTES = 512 * 1024
 
 

@@ -31,7 +31,15 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from psycopg.types.json import Jsonb
 from pydantic import AnyUrl
 
-from .config import MUSE_ALERTS_SCOPE, MUSE_ORIGIN, MUSE_READ_SCOPE, SCOPE, Settings
+from .config import (
+    CLAUDE_ORIGIN,
+    MUSE_ALERTS_SCOPE,
+    MUSE_ORIGIN,
+    MUSE_READ_SCOPE,
+    SCOPE,
+    SECOND_ADDRESS_ORIGINS,
+    Settings,
+)
 from .crypto import token_hash
 from .db import Database
 
@@ -308,6 +316,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             authorization_code.subject or "",
             authorization_code.scopes,
             authorization_code.resource,
+            origin=_assistant(client),
         )
 
     async def load_refresh_token(
@@ -345,6 +354,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             scopes or data["scopes"],
             data.get("resource"),
             replaces=row["pair"],
+            origin=data.get("origin", MUSE_ORIGIN),
         )
 
     def _accepted_resources(self) -> list[str]:
@@ -391,6 +401,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             expires_at=int(row["expires_at"].timestamp()),
             resource=resource,
             subject=row["data"]["subject"],
+            claims={"origin": row["data"].get("origin")},
         )
 
     async def exchange_identity_assertion(
@@ -464,8 +475,8 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         row = self._db.one(
             "DELETE FROM oauth_tokens WHERE pair IN (SELECT pair FROM oauth_tokens "
             "WHERE token_hash = %s AND data->>'client_id' = %s "
-            "AND data->>'origin' = %s) RETURNING data->>'subject' AS subject",
-            (token_hash(token), client_id, MUSE_ORIGIN),
+            "AND data->>'origin' = ANY(%s)) RETURNING data->>'subject' AS subject",
+            (token_hash(token), client_id, list(SECOND_ADDRESS_ORIGINS)),
         )
         return str(row["subject"]) if row else None
 
@@ -476,6 +487,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         scopes: list[str],
         resource: str | None,
         replaces: str | None = None,
+        origin: str = MUSE_ORIGIN,
     ) -> OAuthToken:
         access, refresh, pair = (
             secrets.token_urlsafe(32),
@@ -491,7 +503,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             "resource": resource,
         }
         if self._dedicated:
-            fields["origin"] = MUSE_ORIGIN
+            fields["origin"] = origin
         data = Jsonb(fields)
         # In one step, so that a user who renews is never seen without a login. A login that was
         # disconnected meanwhile has no old tokens left to replace.
@@ -617,6 +629,18 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         return construct_redirect_uri(
             t["redirect_uri"], code=code, state=t["state"], iss=self._settings.public_url
         )
+
+
+CLAUDE_HOSTS = frozenset({"claude.ai", "claude.com"})
+
+
+def _assistant(client: OAuthClientInformationFull) -> str:
+    """Whose login this is on the second address. Claude signs in with a client document or a
+    redirect on its own host; every other client counts as Muse, whom the address was made for."""
+    addresses = [str(client.client_id), *(str(uri) for uri in client.redirect_uris or [])]
+    parsed = [urlparse(address) for address in addresses]
+    ours = any(p.scheme == "https" and p.hostname in CLAUDE_HOSTS for p in parsed)
+    return CLAUDE_ORIGIN if ours else MUSE_ORIGIN
 
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})

@@ -13,7 +13,7 @@ from zapkite.markets import HOURS, hours_for, is_open
 
 from .broker import Broker, Creds
 from .channels import Channel, Channels, UnknownChannel
-from .config import MAIN_ORIGIN, MUSE_ORIGIN, Settings
+from .config import MAIN_ORIGIN, SECOND_ADDRESS_ORIGINS, Settings
 from .db import Database, Row
 from .emails import session_paused, watcher_alert
 from .identity import Identity
@@ -55,7 +55,7 @@ BROKER_REASONS = {
 
 
 def keeps_files(origin: str) -> bool:
-    return origin != MUSE_ORIGIN
+    return origin == MAIN_ORIGIN
 
 
 class ChangeRefused(ValueError):
@@ -219,7 +219,7 @@ class Watchers:
         channel: str = "kite",
         origin: str = MAIN_ORIGIN,
     ) -> dict[str, Any] | str:
-        w = MUSE if origin == MUSE_ORIGIN else MAIN
+        w = MAIN if origin == MAIN_ORIGIN else MUSE
         symbol = symbol.strip().upper()[:40]
         label = " ".join(label.split())[:140]
         if not symbol or not label or not script.strip():
@@ -383,16 +383,17 @@ class Watchers:
         return self._summary(updated), note
 
     def delete_disconnected(self, user_id: str | None = None) -> int:
-        """Delete the watchers made on the second address by users who have no login there any
-        more. A login ends when the user disconnects or does not renew it in time
-        (oauth.REFRESH_TTL_S). The app keeps the emails it has stored; ones not sent yet are
-        dropped by its worker, which finds no watcher for them."""
+        """Delete the watchers made on the second address by users whose assistant (Muse or
+        Claude, each for itself) has no login there any more. A login ends when the user
+        disconnects or does not renew it in time (oauth.REFRESH_TTL_S). The app keeps the emails
+        it has stored; ones not sent yet are dropped by its worker, which finds no watcher for
+        them."""
         deleted = self._db.execute(
-            "DELETE FROM watchers w WHERE w.origin = %s AND (%s::uuid IS NULL OR w.user_id = "
+            "DELETE FROM watchers w WHERE w.origin = ANY(%s) AND (%s::uuid IS NULL OR w.user_id = "
             "%s::uuid) AND NOT EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.kind = 'refresh' "
-            "AND NOT t.revoked AND t.expires_at > now() AND t.data->>'origin' = %s "
+            "AND NOT t.revoked AND t.expires_at > now() AND t.data->>'origin' = w.origin "
             "AND t.data->>'subject' = w.user_id::text)",
-            (MUSE_ORIGIN, user_id, user_id, MUSE_ORIGIN),
+            (list(SECOND_ADDRESS_ORIGINS), user_id, user_id),
         )
         if deleted:
             log.info("deleted %d watchers of disconnected users", deleted)
