@@ -1,45 +1,76 @@
 # /markets
 
-Ask Claude about your portfolio and the Indian markets. /markets connects Claude to your
-broker account in read-only mode: it can analyse, it can never trade.
+Ask Claude about Indian markets and your own Zerodha portfolio.
 
-## What it does
+/markets looks up data, calculates and explains. It **cannot place, change or cancel
+orders, and it cannot move money**. It is for research and education, not investment advice.
 
-- Positions, holdings, funds, today's orders and trades, mutual funds and GTTs from your
-  broker account.
-- Prices, market depth, intraday and daily candles for NSE and BSE stocks and indices, NFO and
-  BFO futures and options, MCX commodities and CDS/BCD currency.
-- Option chains with expiries, open interest, put-call ratio, max pain and computed Black-76
-  implied volatility and greeks (indicative).
-- Indicators such as EMA, RSI, MACD, Bollinger bands, ATR and VWAP.
-- Watchers: Claude writes a condition, the /markets server checks it on a schedule during
-  market hours and e-mails you when it becomes true. The checks make no AI calls.
+## What you can do
 
-## How to use it
+- **Your portfolio:** see holdings, positions, funds, and today's orders and trades.
+- **Prices and charts:** look up stocks and indices, futures and options, commodities and currency.
+- **Analysis:** use indicators such as RSI, MACD and moving averages, and option chains with open
+  interest and indicative greeks.
+- **Email alerts:** ask for an email when a market condition becomes true. You can pause, resume or
+  cancel your alerts in the chat.
 
-1. Install the plugin and connect the bundled **/markets** connector from the plugin's
-   Connectors tab. You sign in with your e-mail and a one-time code.
-2. Open https://app.slash.markets, sign in with the same e-mail, and connect your broker
-   account there. The broker connection lapses every day, so repeat this each trading day.
-3. Ask Claude: "How is my portfolio doing?", "Is TCS bullish?", "What are NIFTY option writers
-   positioned for this expiry?", "E-mail me when gold crosses 78,000."
+## Two data sources
 
-Claude answers by writing a short Python script and running it on the /markets server through
-the `run_python` tool. Only what the script prints comes back to Claude, so large data such as
-candles and option chains never enters the conversation. The bundled skill teaches Claude the
-library and the watcher contract.
+| Source | What it covers | Timing | Needs a Zerodha account? |
+| --- | --- | --- | --- |
+| Zerodha | Your account, plus NSE, BSE, futures and options, MCX and currency | Live | Yes |
+| NSE data | NSE stocks, indices and futures | 15 minutes delayed | No |
 
-## What data it sends and stores
+## Set up
 
-- Scripts Claude writes are sent to `mcp.slash.markets` and run there against your connected
-  broker account; the server keeps each script for up to 24 hours for diagnostics.
-- The broker connection exists only on the /markets server, encrypted at rest, and is never
-  shown to Claude. Nothing is read from your computer: the plugin ships no scripts, hooks or
-  settings, only this connector address and a skill. Market data fetched by a script is
-  returned to the conversation only as the script prints it and is not stored by /markets.
-- Watchers store the condition, schedule and alert history so they can run without you.
+1. Install the plugin and connect **/markets**. A browser page opens where you sign in with
+   your email address and a 6-digit code.
+2. On the same page, choose **Read only**, or **Read, and manage my alerts**.
+3. To use your Zerodha account, open https://app.slash.markets with the same email address and
+   connect Zerodha there. Zerodha ends the connection each morning, so do this again on each day you
+   want to use it. Skip this step if NSE data is enough.
 
-Full details: [Privacy Policy](https://app.slash.markets/privacy) and
-[Terms](https://app.slash.markets/terms). Source code: the `mcp/` folder of this repository.
-/markets is operated by Certus Innovations Private Limited and is not affiliated with any
-broker.
+## Examples
+
+- "Using my Zerodha account, show my holdings and positions with today's profit or loss."
+- "Using Zerodha, show the NIFTY option chain near the current price for the nearest expiry, and
+  explain where open interest is highest."
+- "Using NSE data, compare the latest prices of RELIANCE, TCS and INFY and today's change in each."
+- "Email me if RELIANCE goes above 1,300, using NSE data. Check every 5 minutes for 7 days."
+
+## What the plugin contains
+
+- One connection to `https://mcp-server.slash.markets/`, run by /markets.
+- One short guide that tells Claude how to use the connector's tools.
+
+Nothing in the plugin runs on your computer. It does not read files, settings or saved secrets from
+your computer, and it has no install steps, hooks or scripts.
+
+## What is sent and stored
+
+- **Sent:** the Python analysis scripts Claude writes and the details of your alerts go to the
+  /markets server. The scripts run there, and only what they print comes back to Claude.
+- **Limits:** scripts run in a closed sandbox on our server. They can reach only the data listed at
+  https://mcp-server.slash.markets/reference, and no other website.
+- **Analysis:** each script starts in an empty folder that is deleted when it ends. A copy of the
+  script is kept for up to 24 hours to find faults.
+- **Zerodha:** you connect Zerodha on the /markets website, never in the chat. The access Zerodha
+  gives us is stored encrypted on the /markets server and is never shown to Claude.
+- **Alerts:** we store each alert's condition, schedule and history so it can run without you.
+  Alerts created through this connection are deleted after you disconnect it. If we are not told that
+  you disconnected, this happens when the connection ends, at most 30 days after it was last renewed.
+
+## Help
+
+- Zerodha data is not available: connect Zerodha again at https://app.slash.markets.
+- Claude says it cannot change an alert: connect again and choose **Read, and manage my alerts**.
+- Anything else: support@slash.markets
+
+[Tool reference](https://mcp-server.slash.markets/docs) ·
+[Support](https://app.slash.markets/support) ·
+[Privacy policy](https://app.slash.markets/privacy) ·
+[Terms](https://app.slash.markets/terms) ·
+[Source code](https://github.com/MADHAN-CJ/zap-kite-mcp)
+
+/markets is operated by Certus Innovations Private Limited. It is not affiliated with Zerodha or
+Anthropic.

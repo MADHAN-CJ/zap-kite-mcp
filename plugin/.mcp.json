@@ -2,7 +2,7 @@
   "mcpServers": {
     "slash-markets": {
       "type": "http",
-      "url": "https://mcp.slash.markets/"
+      "url": "https://mcp-server.slash.markets/"
     }
   }
 }
