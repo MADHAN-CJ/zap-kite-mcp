@@ -1,0 +1,31 @@
+{
+  "name": "slash-markets-analysis",
+  "displayName": "slash.markets Analysis",
+  "version": "1.0.0",
+  "description": "Ask Claude about Indian markets and your own Zerodha portfolio. Claude can look up prices, charts, indicators and option chains, and review your holdings and positions. If you allow it, Claude can also create, pause, resume and cancel alerts that email you. It cannot place, change or cancel orders, or move money.",
+  "author": {
+    "name": "Certus Innovations Private Limited",
+    "email": "support@slash.markets",
+    "url": "https://slash.markets"
+  },
+  "homepage": "https://slash.markets",
+  "repository": "https://github.com/MADHAN-CJ/zap-kite-mcp",
+  "license": "MIT",
+  "keywords": [
+    "india",
+    "nse",
+    "bse",
+    "mcx",
+    "zerodha",
+    "stocks",
+    "options",
+    "portfolio",
+    "market-data",
+    "alerts"
+  ],
+  "icon": "./icon.png",
+  "documentationUrl": "https://mcp-claude.slash.markets/docs",
+  "supportUrl": "https://app.slash.markets/support",
+  "privacyPolicyUrl": "https://app.slash.markets/privacy",
+  "termsOfServiceUrl": "https://app.slash.markets/terms"
+}

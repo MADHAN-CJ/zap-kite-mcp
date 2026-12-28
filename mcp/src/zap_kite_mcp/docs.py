@@ -1,4 +1,4 @@
-"""The public documentation page of the second address.
+"""The public documentation page of the extra addresses (Muse, Claude).
 
 Names, texts, inputs, labels, permissions and limits come from the running server. Written here
 is only what the tool definitions do not say: the outputs, what a call changes, and the errors.
@@ -41,10 +41,7 @@ READ, WRITE, SENSITIVE = "Read", "Write", "Sensitive write"
 LABELS = {
     READ: "Looks something up. Changes nothing.",
     WRITE: "Changes one of the user's alerts in a way the user can undo.",
-    SENSITIVE: (
-        "Starts sending emails, or ends an alert for good. The user has to approve every single "
-        "use."
-    ),
+    SENSITIVE: "Starts sending emails, or ends an alert for good.",
 }
 
 
@@ -328,9 +325,9 @@ def _codes(names: Iterable[str]) -> str:
     return " and ".join(f"<code>{html.escape(n)}</code>" for n in names)
 
 
-def _setup(s: Settings, address: str) -> str:
+def _setup(s: Settings, w: Wording, address: str) -> str:
     steps = (
-        f"Add the /markets connector in Muse. The server address is `{address}` (MCP over "
+        f"Add the /markets connector in {w.assistant}. The server address is `{address}` (MCP over "
         "Streamable HTTP, OAuth 2.1 with PKCE).",
         "Sign in on the /markets page that opens. Enter your email address and the 6-digit code "
         "we send to it. If you have no /markets account yet, this creates one.",
@@ -442,7 +439,7 @@ def page(tools: Sequence[Tool], sources: Sequence[Channel], s: Settings, w: Word
         "<p>The connector never places, changes or cancels orders and never moves money. No tool "
         "can do that, and the gateway that scripts use refuses it.</p>",
         '<h2 id="setup">Setup</h2>',
-        _setup(s, address),
+        _setup(s, w, address),
         "<h2 id='tools'>Tools</h2>",
         _table(
             ("Tool", "What it does", "Label"),
@@ -456,7 +453,10 @@ def page(tools: Sequence[Tool], sources: Sequence[Channel], s: Settings, w: Word
             ],
         ),
         "<h4>What the labels mean</h4>",
-        _table(("Label", "Meaning"), [(k, _inline(v)) for k, v in LABELS.items()]),
+        _table(
+            ("Label", "Meaning"),
+            [(k, _inline(f"{v} {w.approval}" if k == SENSITIVE else v)) for k, v in LABELS.items()],
+        ),
         "<p>The text under each tool name below is exactly what the assistant is given.</p>",
         *(_tool(t) for t in tools),
         '<h2 id="alert">An alert</h2>',

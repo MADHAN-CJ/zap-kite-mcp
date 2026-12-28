@@ -28,6 +28,8 @@ if not settings.public_url.startswith("https://") or not settings.app_url.starts
     raise SystemExit("Production public URLs must use HTTPS")
 if settings.muse_url not in ("", "https://mcp-server.slash.markets"):
     raise SystemExit("Production ZAP_KITE_MCP_MUSE_URL must be https://mcp-server.slash.markets")
+if settings.claude_url not in ("", "https://mcp-claude.slash.markets"):
+    raise SystemExit("Production ZAP_KITE_MCP_CLAUDE_URL must be https://mcp-claude.slash.markets")
 REVIEWER_LOGIN_EMAIL = "mcp-review@theaicompany.org"
 if settings.dev_login_email or settings.dev_login_code:
     if settings.dev_login_email != REVIEWER_LOGIN_EMAIL or not settings.dev_login_code:

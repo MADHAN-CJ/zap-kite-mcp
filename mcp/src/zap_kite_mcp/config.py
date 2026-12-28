@@ -10,13 +10,14 @@ DEFAULT_PORT = 8019
 DEFAULT_PUBLIC_URL = f"http://127.0.0.1:{DEFAULT_PORT}"
 MIN_SECRET_LEN = 32
 SCOPE = "kite:read"
-# What a sign-in on the second address can allow.
+# What a sign-in on an extra address (Muse, Claude) can allow.
 MUSE_READ_SCOPE = "markets:read"
 MUSE_ALERTS_SCOPE = "alerts:write"
 
-# The address a watcher or a login was made on. Nothing made on the second address keeps files.
+# The address a watcher or a login was made on. Only the main address keeps files.
 MAIN_ORIGIN = "main"
 MUSE_ORIGIN = "muse"
+CLAUDE_ORIGIN = "claude"
 MAX_REQUEST_BYTES = 512 * 1024
 
 
@@ -87,12 +88,16 @@ class Settings:
     # and its own limit on scripts running at once. Empty = the address is off.
     muse_url: str
     muse_max_concurrent_runs: int
-    # Tool calls one user may make per minute on the second address.
+    # Tool calls one user may make per minute on each extra address.
     muse_user_calls_per_minute: int
     # A second fixed-code account for Muse's reviewers, who need two. It works on the second address
     # only; everywhere else this email address signs in with an emailed code. Empty = off.
     muse_test_email: str = ""
     muse_test_code: str = ""
+    # Third public address, listed in Claude's directory. It works like the second one, and runs
+    # only scripts that analyse market data (script_rules). Empty = the address is off.
+    claude_url: str = ""
+    claude_max_concurrent_runs: int = 2
     # Where the MCP endpoint is, right after public_url.
     mcp_path: str = "/"
 
@@ -107,6 +112,11 @@ class Settings:
     @property
     def muse_enabled(self) -> bool:
         return bool(self.muse_url)
+
+    @property
+    def extra_urls(self) -> tuple[str, ...]:
+        """The addresses besides the main one that are switched on."""
+        return tuple(url for url in (self.muse_url, self.claude_url) if url)
 
     @property
     def mcp_url(self) -> str:
@@ -125,26 +135,32 @@ class Settings:
         return self.state_dir / "cache"
 
 
-def _muse_url(public_url: str) -> str:
-    """The second address: a path on the main one (https://host/name), an origin on a host name
-    of its own, or empty."""
-    url = _env("ZAP_KITE_MCP_MUSE_URL").rstrip("/")
+def _extra_url(name: str, public_url: str) -> str:
+    """An address besides the main one: a path on the main one (https://host/name),
+    an origin on a host name of its own, or empty."""
+    url = _env(name).rstrip("/")
     if not url:
         return ""
     p = urlparse(url)
     if p.path:
         if url != public_url + p.path or urlparse(public_url).path:
-            raise ConfigError("ZAP_KITE_MCP_MUSE_URL with a path must be on the main address")
+            raise ConfigError(f"{name} with a path must be on the main address")
         if not re.fullmatch(r"/[a-z0-9-]+", p.path):
-            raise ConfigError("ZAP_KITE_MCP_MUSE_URL can have one path part, such as /muse")
+            raise ConfigError(f"{name} can have one path part, such as /muse")
         return url
     if p.scheme not in ("https", "http") or not p.hostname or p.query or p.fragment:
-        raise ConfigError("ZAP_KITE_MCP_MUSE_URL must be a URL such as https://mcp.example.com")
+        raise ConfigError(f"{name} must be a URL such as https://mcp.example.com")
     if p.scheme == "http" and p.hostname not in ("localhost", "127.0.0.1"):
-        raise ConfigError("ZAP_KITE_MCP_MUSE_URL must use https")
+        raise ConfigError(f"{name} must use https")
     if p.hostname == urlparse(public_url).hostname:
-        raise ConfigError("ZAP_KITE_MCP_MUSE_URL needs its own host name or a path")
+        raise ConfigError(f"{name} needs its own host name or a path")
     return url
+
+
+def _same_place(a: str, b: str) -> bool:
+    """Do both URLs reach the same address? Requests are told apart by host name and path."""
+    one, two = urlparse(a), urlparse(b)
+    return (one.hostname, one.path) == (two.hostname, two.path)
 
 
 def load_settings() -> Settings:
@@ -173,6 +189,10 @@ def load_settings() -> Settings:
     if slash_api[1] and len(slash_api[1]) < MIN_SECRET_LEN:
         raise ConfigError(f"SLASH_API_JWT_SECRET must be at least {MIN_SECRET_LEN} characters")
     public_url = (_env("ZAP_KITE_MCP_PUBLIC_URL") or DEFAULT_PUBLIC_URL).rstrip("/")
+    muse_url = _extra_url("ZAP_KITE_MCP_MUSE_URL", public_url)
+    claude_url = _extra_url("ZAP_KITE_MCP_CLAUDE_URL", public_url)
+    if claude_url and _same_place(claude_url, muse_url):
+        raise ConfigError("ZAP_KITE_MCP_CLAUDE_URL and ZAP_KITE_MCP_MUSE_URL must differ")
     return Settings(
         database_url=database_url,
         public_url=public_url,
@@ -207,9 +227,11 @@ def load_settings() -> Settings:
         assertion_secret=trusted[2],
         slash_api_url=slash_api[0],
         slash_api_jwt_secret=slash_api[1],
-        muse_url=_muse_url(public_url),
+        muse_url=muse_url,
         muse_max_concurrent_runs=_int("MUSE_MAX_CONCURRENT_RUNS", 2),
         muse_user_calls_per_minute=_int("MUSE_USER_CALLS_PER_MINUTE", 30),
         muse_test_email=_env("MUSE_TEST_EMAIL").lower(),
         muse_test_code=_env("MUSE_TEST_CODE"),
+        claude_url=claude_url,
+        claude_max_concurrent_runs=_int("CLAUDE_MAX_CONCURRENT_RUNS", 2),
     )

@@ -1,14 +1,17 @@
 """Every text a host or user sees that depends on the address it is served from.
 
-`MAIN` is what Claude, ChatGPT and the web app have; `MUSE` is the second address, where the
-analysis tool has another name and keeps no files. Texts both share are written once with
+`MAIN` is what ChatGPT, the web app and the first Claude plugin have; `MUSE` is the second address,
+where the analysis tool has another name and keeps no files; `CLAUDE` is the third one, which also
+limits what a script may use. Texts both share are written once with
 `{tool}` standing for the analysis tool's name.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+
+from .script_rules import ALLOWED_MODULES
 
 
 @dataclass(frozen=True)
@@ -38,6 +41,9 @@ class Wording:
     watcher_managing: str
     # The longest a script may run, when it is shorter than the server's own limit.
     script_limit_s: int | None = None
+    # The assistant this address is for, and what its documentation says about sensitive tools.
+    assistant: str = "Claude"
+    approval: str = ""
     # What the user can pick on the sign-in page: value, title and explanation.
     access: tuple[tuple[str, str, str], ...] = ()
     # Answers of the limits. `{seconds}` and `{page}` are filled in by the caller.
@@ -253,6 +259,8 @@ READ_ONLY, MANAGE_ALERTS = "read", "manage"
 _WATCHER_ID = "The id of the alert, from list_watchers or create_watcher."
 
 MUSE = Wording(
+    assistant="Muse",
+    approval="The user has to approve every single use.",
     tool="analyze_markets",
     tool_title="Analyse markets and your portfolio",
     analysis=MUSE_ANALYSIS_DESCRIPTION,
@@ -389,5 +397,57 @@ MUSE = Wording(
         "pause_watcher": {"watcher_id": _WATCHER_ID},
         "resume_watcher": {"watcher_id": _WATCHER_ID},
         "cancel_watcher": {"watcher_id": _WATCHER_ID},
+    },
+)
+
+
+CLAUDE_ANALYSIS_DESCRIPTION = """\
+Runs a market analysis script on /markets data: Indian market prices, or the user's own Zerodha account. It returns what the script prints. Use it for prices, charts, indicators, option chains, holdings, positions, funds, and today's orders and trades.
+
+What a script can use:
+- Data comes only from the /markets library of the chosen `channel` ({libraries}). A script that does not use it is refused.
+- For calculating and formatting: {modules}. Any other module, opening files and running other code are refused.
+
+It only reads. The full list of data it can reach is at {reference_url}. It cannot place, change or cancel orders, open websites, see another user's data, or save files. Every script starts in an empty folder that is deleted when the script ends.\
+"""
+
+_MODULES = ", ".join(ALLOWED_MODULES)
+_ONLY_THESE = (
+    "Standard library only; no pandas, no numpy.",
+    f"Only these modules load besides it: {_MODULES}.\n  There is no `open`, pandas or numpy; "
+    "a script that uses anything else is refused.",
+)
+
+CLAUDE = replace(
+    MUSE,
+    assistant="Claude",
+    approval="The assistant uses it only when the user asks for it.",
+    analysis=CLAUDE_ANALYSIS_DESCRIPTION.replace("{modules}", _MODULES),
+    create_watcher=MUSE_CREATE_WATCHER_DESCRIPTION.replace(
+        "- It runs in the same sandbox as {tool}, with the library of `channel`, and keeps no "
+        "files between checks.",
+        "- The limits of {tool} apply: data from the /markets library of `channel`, the same "
+        "modules for calculating, and no files.",
+    ),
+    guide_edits={channel: (*edits, _ONLY_THESE) for channel, edits in MUSE.guide_edits.items()},
+    arguments={
+        **MUSE.arguments,
+        "analyze_markets": {
+            **MUSE.arguments["analyze_markets"],
+            "code": (
+                "A complete market analysis script in Python, written from "
+                "get_data_source_guide(channel). It gets data from the /markets library of "
+                "`channel`, does the calculation and prints a short result, not raw candles or "
+                "whole option chains. Scripts that use anything beyond the listed modules are "
+                "refused."
+            ),
+        },
+        "create_watcher": {
+            **MUSE.arguments["create_watcher"],
+            "script": (
+                "The Python script that checks the market condition, with the same limits as "
+                "analyze_markets."
+            ),
+        },
     },
 )

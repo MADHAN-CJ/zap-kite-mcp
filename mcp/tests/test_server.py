@@ -166,11 +166,15 @@ class FakeSlashApi:
 
 
 class Harness:
-    def __init__(self, tmp: Path, *, muse: str = "path", muse_calls: int = 1000) -> None:
-        """`muse`: the second address is a "path", a "host" of its own, or "off"."""
+    def __init__(
+        self, tmp: Path, *, muse: str = "path", muse_calls: int = 1000, claude: bool = False
+    ) -> None:
+        """`muse`: the second address is a "path", a "host" of its own, or "off". `claude`: the
+        third address is on, as a path."""
         self.port = _free_port()
         self.base = f"http://127.0.0.1:{self.port}"
         self.muse = f"http://localhost:{self.port}" if muse == "host" else f"{self.base}/muse"
+        self.claude = f"{self.base}/claude"
         self.fake = FakeKite()
         self.slash_api = FakeSlashApi()
         env = {
@@ -202,6 +206,7 @@ class Harness:
             "MUSE_TEST_EMAIL": MUSE_EMAIL,
             "MUSE_TEST_CODE": MUSE_CODE,
             "ZAP_KITE_MCP_MUSE_URL": "" if muse == "off" else self.muse,
+            "ZAP_KITE_MCP_CLAUDE_URL": self.claude if claude else "",
         }
         self._old = {k: os.environ.get(k) for k in env}
         os.environ.update(env)

@@ -60,6 +60,7 @@ from .channels import (
     steering_hint,
 )
 from .config import (
+    CLAUDE_ORIGIN,
     MAIN_ORIGIN,
     MAX_REQUEST_BYTES,
     MUSE_ALERTS_SCOPE,
@@ -81,12 +82,11 @@ from .oauth import LoginExpired, OAuthProvider, Resolver
 from .runner import Runner
 from .sessions import MarketSessions
 from .stock_list import StockList
-from .watchers import BROKER_REASONS, ChangeRefused, Watchers, keeps_files
+from .watchers import BROKER_REASONS, WORDINGS, ChangeRefused, Watchers, keeps_files, market_only
 from .wording import (
     CANCEL_WATCHER_DESCRIPTION,
     MAIN,
     MANAGE_ALERTS,
-    MUSE,
     PAUSE_WATCHER_DESCRIPTION,
     READ_ONLY,
     RESUME_WATCHER_DESCRIPTION,
@@ -215,29 +215,44 @@ def build_app(
 
 
 def muse_view(app: App) -> App:
-    """The app as served on the second address: its own sign-in and run limit, everything else
+    """The app as served on the second address."""
+    s = app.settings
+    return _extra_view(app, MUSE_ORIGIN, s.muse_url, s.muse_max_concurrent_runs)
+
+
+def claude_view(app: App) -> App:
+    """The app as served on the third address. The Muse reviewers' account is not for it."""
+    s = replace(app.settings, muse_test_email="", muse_test_code="")
+    app = replace(app, settings=s)
+    return _extra_view(app, CLAUDE_ORIGIN, s.claude_url, s.claude_max_concurrent_runs)
+
+
+def _extra_view(app: App, origin: str, url: str, max_runs: int) -> App:
+    """The app as served on an address besides the main one: its own sign-in and run limit, everything else
     (accounts, sandbox, Kite limits, watchers) shared. The trusted-app grant and the OpenAI
     domain check belong to the main address only."""
     settings = replace(
         app.settings,
-        public_url=app.settings.muse_url,
+        public_url=url,
         # The address as users enter it: no slash after a path.
-        mcp_path="" if urlparse(app.settings.muse_url).path else "/",
+        mcp_path="" if urlparse(url).path else "/",
         muse_url="",
-        max_concurrent_runs=app.settings.muse_max_concurrent_runs,
+        claude_url="",
+        max_concurrent_runs=max_runs,
         trusted_client_id="",
         trusted_client_secret="",
         assertion_secret="",
         openai_apps_challenge="",
     )
+    wording = WORDINGS[origin]
     return replace(
         app,
         settings=settings,
-        provider=app.provider.for_address(settings),
-        identity=app.identity.with_limits(),
-        channels=app.channels.worded(MUSE),
-        wording=MUSE,
-        origin=MUSE_ORIGIN,
+        provider=app.provider.for_address(settings, origin),
+        identity=app.identity.with_limits(settings),
+        channels=app.channels.worded(wording),
+        wording=wording,
+        origin=origin,
     )
 
 
@@ -578,6 +593,7 @@ def build_server(app: App, *, main_address: bool = True) -> KiteServer:
                     print_less=w.print_less,
                     keep_files=keep_files,
                     max_timeout_s=longest,
+                    market_only=market_only(app.origin),
                 )
             )
         text = with_market_stamp(
@@ -1230,9 +1246,9 @@ def build_asgi(
 
 
 class AddressRouter:
-    """Serve the second address with its own app and everything else with the main app, the
-    loopback calls of the sandbox included. The second address is a path on the main one or a
-    host name of its own. Startup and shutdown go to the main app."""
+    """Serve an extra address with its own app and everything else with the `main` one, the
+    loopback calls of the sandbox included. The extra address is a path on the main one or a
+    host name of its own. Startup and shutdown go to `main`."""
 
     def __init__(self, main: ASGIApp, url: str, app: ASGIApp) -> None:
         self._main = main
@@ -1266,37 +1282,42 @@ class AddressRouter:
 
 
 def build_site(app: App) -> ASGIApp:
-    """Everything this process serves: the main address and, when set, the second one."""
+    """Everything this process serves: the main address and the extra ones that are set."""
     s = app.settings
     nse_server = build_nse_server(app) if s.nse_enabled else None
     main = build_asgi(build_server(app), s, nse_server)
-    if not s.muse_enabled:
-        return main
-    muse = muse_view(app)
-    muse_asgi = build_asgi(
-        build_server(muse, main_address=False), muse.settings, scopes=muse.provider.scopes
+    site: ASGIApp = main
+    if s.muse_url:
+        site = _add_address(site, main, muse_view(app), "ZAP_KITE_MCP_MUSE_URL")
+    if s.claude_url:
+        site = _add_address(site, main, claude_view(app), "ZAP_KITE_MCP_CLAUDE_URL")
+    return site
+
+
+def _add_address(site: ASGIApp, main: Starlette, view: App, setting: str) -> ASGIApp:
+    asgi = build_asgi(
+        build_server(view, main_address=False), view.settings, scopes=view.provider.scopes
     )
-    _add_lifespan(main, lambda: muse_asgi.router.lifespan_context(muse_asgi))
-    prefix = urlparse(s.muse_url).path
+    _add_lifespan(main, lambda: asgi.router.lifespan_context(asgi))
+    url = view.settings.public_url
+    prefix = urlparse(url).path
     for route in main.router.routes:
         path = getattr(route, "path", "")
         if prefix and (path == prefix or path.startswith(f"{prefix}/")):
-            raise ConfigError(
-                f"ZAP_KITE_MCP_MUSE_URL: {prefix} is already used by the main address"
-            )
-    return AddressRouter(main, s.muse_url, muse_asgi)
+            raise ConfigError(f"{setting}: {prefix} is already used by the main address")
+    return AddressRouter(site, url, asgi)
 
 
 def serve(app: App) -> None:
     s = app.settings
     site = build_site(app)
-    sweeper = Sweeper(app.watchers, s.sweep_interval_s, app.stock_list if s.muse_enabled else None)
+    sweeper = Sweeper(app.watchers, s.sweep_interval_s, app.stock_list if s.extra_urls else None)
     sweeper.start()
     log.info("zap-kite-mcp on http://%s:%s/  public %s", s.host, s.port, s.mcp_url)
     if s.nse_enabled:
         log.info("NSE data MCP at %s -> %s", s.nse_mcp_url, s.slash_api_url)
-    if s.muse_enabled:
-        log.info("second address %s", s.muse_url)
+    for url in s.extra_urls:
+        log.info("extra address %s", url)
     try:
         uvicorn.run(site, host=s.host, port=s.port, log_level="info")
     finally:

@@ -18,6 +18,7 @@ import zapkite
 from .config import Settings
 from .gateway import RunTokens
 from .sandbox import KITE, NSE, GatewayBridge, Sandbox
+from .script_rules import refusal
 from .stock_list import StockList
 from .wording import MAIN
 
@@ -112,6 +113,7 @@ class Runner:
         print_less: str = MAIN.print_less,
         keep_files: bool = True,
         max_timeout_s: int | None = None,
+        market_only: bool = False,
     ) -> RunResult:
         """Execute `code` in a namespace sandbox with only this user's workspace, or, without
         `keep_files`, with an empty folder that ends with the run.
@@ -120,10 +122,16 @@ class Runner:
         "nse" (slashnse, the NSE data API). The run token stays in the host-side bridge, is
         scoped to that gateway, and is revoked when the run ends. `print_less` is the advice
         added to output that was cut off, `max_timeout_s` a lower time limit than the server's.
+        With `market_only`, a script that breaks script_rules is refused instead of run.
         """
         if kind not in ("kite", "nse"):
             raise ValueError(f"Unknown run kind {kind!r}")
         gateway, libraries = (NSE, (slashnse,)) if kind == "nse" else (KITE, (zapkite,))
+        if market_only:
+            known = {slashnse.__name__, zapkite.__name__}
+            problem = refusal(code, libraries[0].__name__, known)
+            if problem is not None:
+                return RunResult("", problem, 1, 0, truncated=False, timed_out=False)
         s = self._settings
         longest = min(max_timeout_s or s.script_max_timeout_s, s.script_max_timeout_s)
         timeout = max(1, min(int(timeout_s or s.script_timeout_s), longest))

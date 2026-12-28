@@ -31,7 +31,7 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from psycopg.types.json import Jsonb
 from pydantic import AnyUrl
 
-from .config import MUSE_ALERTS_SCOPE, MUSE_ORIGIN, MUSE_READ_SCOPE, SCOPE, Settings
+from .config import MAIN_ORIGIN, MUSE_ALERTS_SCOPE, MUSE_READ_SCOPE, SCOPE, Settings
 from .crypto import token_hash
 from .db import Database
 
@@ -132,10 +132,11 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
     of our scopes, whatever it registered with, so clients registered before a scope existed
     keep working.
 
-    A `dedicated` provider signs users in for one second address (`settings.public_url`). Both
-    addresses share the tables, so everything minted here is bound to this address: a sign-in,
-    code or token of one address is refused by the other. There the user picks on the sign-in
-    page whether the connection may also manage alerts.
+    A provider whose `origin` is not the main one is dedicated to that address: it signs users in
+    for `settings.public_url` only. All addresses share the tables, so everything minted here is
+    bound to this address: a sign-in, code or token of one address is refused by the others. On
+    a dedicated address the user picks on the sign-in page whether the connection may also manage
+    alerts.
     """
 
     def __init__(
@@ -145,10 +146,11 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         http: httpx.AsyncClient | None = None,
         resolver: Resolver | None = None,
         *,
-        dedicated: bool = False,
+        origin: str = MAIN_ORIGIN,
     ) -> None:
         self._settings = settings
-        self._dedicated = dedicated
+        self._origin = origin
+        self._dedicated = dedicated = origin != MAIN_ORIGIN
         self.read_scope = MUSE_READ_SCOPE if dedicated else SCOPE
         self.scopes: tuple[str, ...] = (
             (MUSE_READ_SCOPE, MUSE_ALERTS_SCOPE) if dedicated else ALL_SCOPES
@@ -160,10 +162,10 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
         self._resolve = resolver or resolve_host
         self._cimd: dict[str, tuple[float, OAuthClientInformationFull]] = {}
 
-    def for_address(self, settings: Settings) -> OAuthProvider:
-        """A provider dedicated to the second address `settings.public_url`."""
+    def for_address(self, settings: Settings, origin: str) -> OAuthProvider:
+        """A provider dedicated to the address `settings.public_url`."""
         http = None if self._pin else self._http
-        return OAuthProvider(settings, self._db, http, self._resolve, dedicated=True)
+        return OAuthProvider(settings, self._db, http, self._resolve, origin=origin)
 
     def trusted_client(self) -> OAuthClientInformationFull | None:
         """The first-party app allowed to mint user tokens with jwt-bearer (config, not DCR)."""
@@ -361,12 +363,11 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
 
     def _may_request(self, resource: str | None) -> bool:
         """May a sign-in on this address lead to a token for `resource`? A dedicated address only
-        signs in for itself. The main one refuses just the dedicated address; a token for any
+        signs in for itself. The main one refuses just the dedicated ones; a token for any
         other foreign resource is issued as before and then refused by load_access_token."""
         if self._dedicated:
             return any(same_resource(resource, r) for r in self._accepted_resources())
-        muse = self._settings.muse_url
-        return not (muse and same_resource(resource, muse))
+        return not any(same_resource(resource, url) for url in self._settings.extra_urls)
 
     async def load_access_token(self, token: str) -> AccessToken | None:
         row = self._db.one(
@@ -465,7 +466,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             "DELETE FROM oauth_tokens WHERE pair IN (SELECT pair FROM oauth_tokens "
             "WHERE token_hash = %s AND data->>'client_id' = %s "
             "AND data->>'origin' = %s) RETURNING data->>'subject' AS subject",
-            (token_hash(token), client_id, MUSE_ORIGIN),
+            (token_hash(token), client_id, self._origin),
         )
         return str(row["subject"]) if row else None
 
@@ -491,7 +492,7 @@ class OAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshT
             "resource": resource,
         }
         if self._dedicated:
-            fields["origin"] = MUSE_ORIGIN
+            fields["origin"] = self._origin
         data = Jsonb(fields)
         # In one step, so that a user who renews is never seen without a login. A login that was
         # disconnected meanwhile has no old tokens left to replace.

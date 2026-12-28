@@ -30,7 +30,7 @@ class Identity:
     def __init__(
         self, settings: Settings, db: Database, mailer: Mailer, *, limited: bool = False
     ) -> None:
-        """`limited`: refuse guessing and floods of codes (used on the second address)."""
+        """`limited`: refuse guessing and floods of codes (used on the extra addresses)."""
         self._settings = settings
         self._db = db
         self._mailer = mailer
@@ -96,8 +96,8 @@ class Identity:
         assert row is not None
         return str(row["id"]), str(row["email"])
 
-    def with_limits(self) -> Identity:
-        return Identity(self._settings, self._db, self._mailer, limited=True)
+    def with_limits(self, settings: Settings | None = None) -> Identity:
+        return Identity(settings or self._settings, self._db, self._mailer, limited=True)
 
     def _check_fixed_code(self, code: str, fixed: str) -> bool:
         with self._dev_lock:

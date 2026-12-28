@@ -13,7 +13,7 @@ from zapkite.markets import HOURS, hours_for, is_open
 
 from .broker import Broker, Creds
 from .channels import Channel, Channels, UnknownChannel
-from .config import MAIN_ORIGIN, MUSE_ORIGIN, Settings
+from .config import CLAUDE_ORIGIN, MAIN_ORIGIN, MUSE_ORIGIN, Settings
 from .db import Database, Row
 from .emails import session_paused, watcher_alert
 from .identity import Identity
@@ -21,7 +21,7 @@ from .mail import Mailer
 from .notifications import app_delivery_enabled, wake_app_delivery
 from .pages import LOGOMARK_PATHS
 from .runner import Runner
-from .wording import MAIN, MUSE
+from .wording import CLAUDE, MAIN, MUSE
 
 log = logging.getLogger(__name__)
 
@@ -54,8 +54,16 @@ BROKER_REASONS = {
 }
 
 
+WORDINGS = {MAIN_ORIGIN: MAIN, MUSE_ORIGIN: MUSE, CLAUDE_ORIGIN: CLAUDE}
+
+
 def keeps_files(origin: str) -> bool:
-    return origin != MUSE_ORIGIN
+    return origin == MAIN_ORIGIN
+
+
+def market_only(origin: str) -> bool:
+    """Are scripts limited to market analysis (script_rules)?"""
+    return origin == CLAUDE_ORIGIN
 
 
 class ChangeRefused(ValueError):
@@ -219,7 +227,7 @@ class Watchers:
         channel: str = "kite",
         origin: str = MAIN_ORIGIN,
     ) -> dict[str, Any] | str:
-        w = MUSE if origin == MUSE_ORIGIN else MAIN
+        w = WORDINGS[origin]
         symbol = symbol.strip().upper()[:40]
         label = " ".join(label.split())[:140]
         if not symbol or not label or not script.strip():
@@ -258,6 +266,7 @@ class Watchers:
             w.script_limit_s,
             kind=source.id,
             keep_files=keeps_files(origin),
+            market_only=market_only(origin),
             max_timeout_s=w.script_limit_s,
         )
         res = parse_result(result.stdout)
@@ -383,16 +392,16 @@ class Watchers:
         return self._summary(updated), note
 
     def delete_disconnected(self, user_id: str | None = None) -> int:
-        """Delete the watchers made on the second address by users who have no login there any
+        """Delete the watchers made on an extra address by users who have no login there any
         more. A login ends when the user disconnects or does not renew it in time
         (oauth.REFRESH_TTL_S). The app keeps the emails it has stored; ones not sent yet are
         dropped by its worker, which finds no watcher for them."""
         deleted = self._db.execute(
-            "DELETE FROM watchers w WHERE w.origin = %s AND (%s::uuid IS NULL OR w.user_id = "
+            "DELETE FROM watchers w WHERE w.origin = ANY(%s) AND (%s::uuid IS NULL OR w.user_id = "
             "%s::uuid) AND NOT EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.kind = 'refresh' "
-            "AND NOT t.revoked AND t.expires_at > now() AND t.data->>'origin' = %s "
+            "AND NOT t.revoked AND t.expires_at > now() AND t.data->>'origin' = w.origin "
             "AND t.data->>'subject' = w.user_id::text)",
-            (MUSE_ORIGIN, user_id, user_id, MUSE_ORIGIN),
+            ([MUSE_ORIGIN, CLAUDE_ORIGIN], user_id, user_id),
         )
         if deleted:
             log.info("deleted %d watchers of disconnected users", deleted)
@@ -544,6 +553,7 @@ class Watchers:
                 str(row["script"]),
                 kind=source.id,
                 keep_files=keeps_files(str(row["origin"])),
+                market_only=market_only(str(row["origin"])),
             )
             if source.needs_broker and not isinstance(self._broker.creds(user_id), Creds):
                 report["pausedByBroker"] += self.pause_for_broker(
