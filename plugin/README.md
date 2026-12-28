@@ -1,8 +1,10 @@
-# /markets
+# slash.markets
+
+Its logo and sign-in pages show the name as /markets.
 
 Ask Claude about Indian markets and your own Zerodha portfolio.
 
-/markets looks up data, calculates and explains. It **cannot place, change or cancel
+slash.markets looks up data, calculates and explains. It **cannot place, change or cancel
 orders, and it cannot move money**. It is for research and education, not investment advice.
 
 ## What you can do
@@ -23,7 +25,7 @@ orders, and it cannot move money**. It is for research and education, not invest
 
 ## Set up
 
-1. Install the plugin and connect **/markets**. A browser page opens where you sign in with
+1. Install the plugin and connect **slash.markets**. A browser page opens where you sign in with
    your email address and a 6-digit code.
 2. On the same page, choose **Read only**, or **Read, and manage my alerts**.
 3. To use your Zerodha account, open https://app.slash.markets with the same email address and
@@ -40,7 +42,7 @@ orders, and it cannot move money**. It is for research and education, not invest
 
 ## What the plugin contains
 
-- One connection to `https://mcp-server.slash.markets/`, run by /markets.
+- One connection to `https://mcp-server.slash.markets/`, run by slash.markets.
 - One short guide that tells Claude how to use the connector's tools.
 
 Nothing in the plugin runs on your computer. It does not read files, settings or saved secrets from
@@ -49,13 +51,13 @@ your computer, and it has no install steps, hooks or scripts.
 ## What is sent and stored
 
 - **Sent:** the Python analysis scripts Claude writes and the details of your alerts go to the
-  /markets server. The scripts run there, and only what they print comes back to Claude.
+  slash.markets server. The scripts run there, and only what they print comes back to Claude.
 - **Limits:** scripts run in a closed sandbox on our server. They can reach only the data listed at
   https://mcp-server.slash.markets/reference, and no other website.
 - **Analysis:** each script starts in an empty folder that is deleted when it ends. A copy of the
   script is kept for up to 24 hours to find faults.
-- **Zerodha:** you connect Zerodha on the /markets website, never in the chat. The access Zerodha
-  gives us is stored encrypted on the /markets server and is never shown to Claude.
+- **Zerodha:** you connect Zerodha on https://app.slash.markets, never in the chat. The access Zerodha
+  gives us is stored encrypted on the slash.markets server and is never shown to Claude.
 - **Alerts:** we store each alert's condition, schedule and history so it can run without you.
   Alerts created through this connection are deleted after you disconnect it. If we are not told that
   you disconnected, this happens when the connection ends, at most 30 days after it was last renewed.
@@ -72,5 +74,5 @@ your computer, and it has no install steps, hooks or scripts.
 [Terms](https://app.slash.markets/terms) ·
 [Source code](https://github.com/MADHAN-CJ/zap-kite-mcp)
 
-/markets is operated by Certus Innovations Private Limited. It is not affiliated with Zerodha or
+slash.markets is operated by Certus Innovations Private Limited. It is not affiliated with Zerodha or
 Anthropic.

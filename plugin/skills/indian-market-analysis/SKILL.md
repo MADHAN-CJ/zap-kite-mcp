@@ -1,11 +1,11 @@
 ---
 name: indian-market-analysis
-description: Answer questions about Indian markets and the user's own Zerodha portfolio with the /markets connector. Use for NSE and BSE stocks and indices, futures and options, MCX commodities, currency, indicators, option chains, holdings, positions, funds, and email alerts on a market condition.
+description: Answer questions about Indian markets and the user's own Zerodha portfolio with the slash.markets connector. Use for NSE and BSE stocks and indices, futures and options, MCX commodities, currency, indicators, option chains, holdings, positions, funds, and email alerts on a market condition.
 ---
 
 # Indian market analysis
 
-The /markets connector reads market data and the user's own Zerodha account. It cannot
+The slash.markets connector reads market data and the user's own Zerodha account. It cannot
 place, change or cancel orders, and it cannot move money.
 
 ## Tools
@@ -14,7 +14,7 @@ place, change or cancel orders, and it cannot move money.
 | --- | --- | --- |
 | `list_data_channels` | Shows the data sources the user can use now | No |
 | `get_data_source_guide` | Function reference and examples for one data source | No |
-| `analyze_markets` | Runs a market analysis script on /markets data and returns what it prints | No |
+| `analyze_markets` | Runs a market analysis script on slash.markets data and returns what it prints | No |
 | `auth_status` | Shows whether the user's Zerodha account is connected | No |
 | `list_watchers` | Lists the user's alerts | No |
 | `create_watcher` | Creates an email alert | Yes, it can send emails to the user |
@@ -49,8 +49,8 @@ place, change or cancel orders, and it cannot move money.
 
 - Report numbers exactly as returned, with the source, the time in IST and any delay. Never fill in
   a missing number.
-- Implied volatility and greeks are calculated by /markets, so call them indicative.
+- Implied volatility and greeks are calculated by slash.markets, so call them indicative.
 - This is analysis, not investment advice. Describe what the data shows. Do not predict prices or
   tell the user what to buy or sell.
-- If the user asks to trade, say that /markets cannot do it and that they place their own orders
+- If the user asks to trade, say that slash.markets cannot do it and that they place their own orders
   with their broker.

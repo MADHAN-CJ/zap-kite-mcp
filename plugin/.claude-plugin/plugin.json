@@ -1,7 +1,7 @@
 {
   "name": "slash-markets",
-  "displayName": "/markets",
-  "version": "0.2.0",
+  "displayName": "slash.markets",
+  "version": "0.2.1",
   "description": "Ask Claude about Indian markets and your own Zerodha portfolio. Claude can look up prices, charts, indicators and option chains, and review your holdings and positions. If you allow it, Claude can also create, pause, resume and cancel alerts that email you. It cannot place, change or cancel orders, or move money.",
   "author": {
     "name": "Certus Innovations Private Limited",
@@ -23,7 +23,7 @@
     "market-data",
     "alerts"
   ],
-  "icon": "./icon.png",
+  "icon": "./.claude-plugin/icon.png",
   "documentationUrl": "https://github.com/MADHAN-CJ/zap-kite-mcp/blob/plugin-release/plugin/README.md",
   "supportUrl": "https://app.slash.markets/support",
   "privacyPolicyUrl": "https://app.slash.markets/privacy",
