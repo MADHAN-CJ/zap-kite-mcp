@@ -60,6 +60,7 @@ from .channels import (
     steering_hint,
 )
 from .config import (
+    CLAUDE_ORIGIN,
     MAIN_ORIGIN,
     MAX_REQUEST_BYTES,
     MUSE_ALERTS_SCOPE,
@@ -376,7 +377,22 @@ class KiteServer(MCPServer[Any]):
                 tool.input_schema["properties"][name]["description"] = text
             if tool.name == self.wording.tool:
                 tool.input_schema["title"] = f"{tool.name}Arguments"
+        access = get_access_token()
+        if access is not None and (access.claims or {}).get("origin") == CLAUDE_ORIGIN:
+            return [self._for_claude(tool) for tool in tools]
         return tools
+
+    def _for_claude(self, tool: MCPTool) -> MCPTool:
+        """The tool as Claude sees it. A copy: the schemas are shared with every other login."""
+        texts = self.wording.for_claude.get(tool.name)
+        if texts is None:
+            return tool
+        tool = tool.model_copy(deep=True)
+        if texts.description is not None:
+            tool.description = texts.description
+        for name, text in texts.arguments.items():
+            tool.input_schema["properties"][name]["description"] = text
+        return tool
 
 
 GATEWAY_PATHS: dict[str, tuple[str, ...]] = {

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import copy
+import re
 import sys
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from mcp.shared.auth import OAuthClientInformationFull
@@ -167,3 +170,44 @@ def test_an_alert_belongs_to_the_assistant_that_made_it(h: Harness) -> None:
 def test_who_counts_as_claude(client_id: str, redirect: str, expected: str) -> None:
     client = OAuthClientInformationFull(client_id=client_id, redirect_uris=[redirect])  # type: ignore[list-item]
     assert _assistant(client) == expected
+
+
+def _tools(h: Harness, token: str) -> dict[str, dict[str, Any]]:
+    tools = Mcp(h.muse, token).rpc("tools/list", {})["result"]["tools"]
+    return {tool["name"]: tool for tool in tools}
+
+
+def _texts(tool: dict[str, Any]) -> list[str]:
+    arguments = tool["inputSchema"].get("properties", {}).values()
+    return [tool["description"], *(a["description"] for a in arguments if "description" in a)]
+
+
+@needs_db
+def test_claude_reads_only_what_each_tool_does(h: Harness) -> None:
+    claude = _claude(h)[1]["access_token"]
+    muse = sign_in(h.muse, scope="markets:read alerts:write")["access_token"]
+    before = _tools(h, muse)
+    seen = _tools(h, claude)
+    # Reading Claude's version must not change what Muse gets.
+    assert _tools(h, muse) == before
+    assert "Call it before the first analyze_markets" in before["list_data_channels"]["description"]
+
+    assert list(seen) == list(before)
+    orders = re.compile(
+        r"\b(ask|call|relay|pass|you|your|yourself|always|never pick|do not|don't|must|before)\b",
+        re.IGNORECASE,
+    )
+    for name, tool in seen.items():
+        for text in _texts(tool):
+            assert not orders.search(text), (name, text)
+            assert not [other for other in seen if other != name and other in text], (name, text)
+        # Everything but the texts is the same tool.
+        assert _bare(tool) == _bare(before[name])
+
+
+def _bare(tool: dict[str, Any]) -> dict[str, Any]:
+    bare = copy.deepcopy(tool)
+    bare.pop("description")
+    for argument in bare["inputSchema"].get("properties", {}).values():
+        argument.pop("description", None)
+    return bare

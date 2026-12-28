@@ -12,6 +12,14 @@ from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
+class ToolText:
+    """Texts that replace a tool's own; None keeps the description, unnamed arguments stay."""
+
+    description: str | None = None
+    arguments: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class Wording:
     """The texts of one address. `{tool}`, `{libraries}` and `{reference_url}` are filled in by
     `fill`; other braces are left alone because the texts contain JSON examples."""
@@ -49,6 +57,8 @@ class Wording:
     guide_edits: Mapping[str, tuple[tuple[str, str], ...]] = field(default_factory=dict)
     # Descriptions for tool arguments, by tool and argument name.
     arguments: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    # What a Claude login sees instead, by tool name: a description and argument descriptions.
+    for_claude: Mapping[str, ToolText] = field(default_factory=dict)
 
     def fill(self, text: str, **values: str) -> str:
         for name, value in {"tool": self.tool, **values}.items():
@@ -252,6 +262,81 @@ READ_ONLY, MANAGE_ALERTS = "read", "manage"
 
 _WATCHER_ID = "The id of the alert, from list_watchers or create_watcher."
 
+# Claude's directory accepts only descriptions that say what a tool does: nothing about how the
+# model should behave, about other tools or about instructions kept elsewhere. How the tools work
+# together is in INSTRUCTIONS and in what the tools answer.
+_CLAUDE_CHANNEL = (
+    'Id of the data source. "kite" has the user\'s own Zerodha account and Zerodha market data, '
+    '"nse" has delayed NSE market data and no account data. Required.'
+)
+_CLAUDE_WATCHER_ID = "The id of the alert, as shown in the user's list of alerts."
+CLAUDE_TOOL_TEXTS: Mapping[str, ToolText] = {
+    "list_data_channels": ToolText(
+        "Lists the market data sources the signed-in user can use right now, and the ones that "
+        "need a login first. Each entry has the id of the source, what it covers, whether it "
+        "holds the user's own account data and how fresh its prices are."
+    ),
+    "get_data_source_guide": ToolText(
+        "Returns the documentation of one data source: the functions of its Python library, its "
+        "identifiers, limits, errors and worked examples. Analysis and alert scripts are written "
+        "with this library.",
+        {
+            "channel": _CLAUDE_CHANNEL,
+            "topic": (
+                "Empty for the whole documentation, a word from a section heading (for example "
+                '"errors", "options" or "watchers"), or "reference" for function signatures only.'
+            ),
+        },
+    ),
+    "analyze_markets": ToolText(
+        arguments={
+            "channel": _CLAUDE_CHANNEL,
+            "code": (
+                "The complete Python script. It uses the library of the data source (zapkite for "
+                '"kite", slashnse for "nse"), does the calculation and prints a short result.'
+            ),
+        }
+    ),
+    "auth_status": ToolText(
+        "Shows who is signed in and whether their Zerodha (Kite) session is usable right now. "
+        "When the session has expired or Zerodha is not connected, the result has a message and "
+        "the address of the /markets app, where the user logs in to Zerodha. Zerodha credentials "
+        "are entered only on Zerodha's own page."
+    ),
+    "create_watcher": ToolText(
+        """\
+Creates a price or condition alert. A Python script checks the condition on a schedule during market hours (NSE/BSE 09:15–15:30, NFO/BFO 09:15–15:45, CDS 09:00–17:00, MCX 09:00–23:55 IST, Mon–Fri, exchange holidays skipped), and /markets sends an email to the user's own /markets address when the condition becomes true. For requests to be alerted about a market condition, such as a price level, an indicator cross or a change in open interest.
+
+How alerts behave:
+- The first check sets the starting point and never sends an email. A condition that is already true has to become false and then true again.
+- One email is sent each time the condition becomes true, with a minimum gap between emails. The alert ends after `expires_in_days`.
+- An alert on delayed data reacts that much later. An alert on Zerodha data pauses when the Zerodha session ends and continues after the next login; alerts on other sources keep running.
+
+What the script has to be:
+- It runs in a closed sandbox on the /markets server with the library of `channel`, and keeps no files between checks.
+- It runs every `check_every_minutes`, so it should need only one or two data requests.
+- The last line it prints is exactly one JSON object: {"met": <bool>, "value": <current number, optional>, "detail": "<short note, optional>"}
+- It is run once when the alert is created. If the last line does not match, no alert is created and the output is returned.
+
+`market` is detected from the script (MCX for commodities, CDS for currency, NFO for options and futures, otherwise NSE); NSE, BSE, NFO, BFO, MCX, CDS or BCD sets it.""",
+        {"channel": _CLAUDE_CHANNEL},
+    ),
+    "list_watchers": ToolText(
+        "Lists the user's alerts, including ones created on the /markets website or in another "
+        "assistant: id, status (ARMED, PAUSED, ERROR, EXPIRED or CANCELLED), condition, last "
+        "checked value and recent emails. It only reads."
+    ),
+    "pause_watcher": ToolText(arguments={"watcher_id": _CLAUDE_WATCHER_ID}),
+    "resume_watcher": ToolText(arguments={"watcher_id": _CLAUDE_WATCHER_ID}),
+    "cancel_watcher": ToolText(
+        "Cancels one of the user's alerts for good (status ARMED, PAUSED or ERROR). A cancelled "
+        "alert cannot be started again; the user would need a new one. For requests to cancel, "
+        "stop for good or delete an alert, not for a break.",
+        {"watcher_id": _CLAUDE_WATCHER_ID},
+    ),
+}
+
+
 MUSE = Wording(
     tool="analyze_markets",
     tool_title="Analyse markets and your portfolio",
@@ -390,4 +475,5 @@ MUSE = Wording(
         "resume_watcher": {"watcher_id": _WATCHER_ID},
         "cancel_watcher": {"watcher_id": _WATCHER_ID},
     },
+    for_claude=CLAUDE_TOOL_TEXTS,
 )
